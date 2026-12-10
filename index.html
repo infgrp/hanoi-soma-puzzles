@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>하노이 탑과 소마 큐브</title>
+<meta name="description" content="규칙은 단순한데 풀이는 깊은 두 가지 수학 퍼즐입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root { --bg: #0b0c13; --ink: #eef0f8; --dim: #a9aec6; --gold: #ffd98a; --line: rgba(255,255,255,.14); --card: rgba(16,18,30,.8); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: "Noto Sans KR", system-ui, sans-serif; overflow: hidden; }
+canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 10px 34px rgba(0,0,0,.4); }
+#head { position: fixed; left: 14px; top: 14px; padding: 12px 16px; max-width: min(360px, 62vw); pointer-events: none; }
+#head h1 { margin: 0; font: 700 22px "Gowun Batang", serif; color: var(--gold); }
+#head p { margin: 4px 0 0; font-size: 12.5px; color: var(--dim); line-height: 1.5; }
+#panel { position: fixed; right: 14px; top: 14px; width: 292px; max-height: calc(100% - 28px); overflow: auto; padding: 14px 16px 16px; }
+#panel h2 { margin: 14px 0 8px; font-size: 12px; font-weight: 700; color: var(--gold); letter-spacing: .04em; }
+#panel h2:first-child { margin-top: 0; }
+.row { margin: 9px 0; font-size: 13px; }
+.row label { display: flex; justify-content: space-between; gap: 8px; color: var(--dim); margin-bottom: 4px; }
+.row label b { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--gold); margin: 0; }
+select { width: 100%; padding: 8px 10px; border-radius: 10px; background: #171a2a; color: var(--ink); border: 1px solid var(--line); font: inherit; }
+.btns { display: flex; flex-wrap: wrap; gap: 7px; margin: 9px 0; }
+button.b { flex: 1 1 auto; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: #1b1e30; color: var(--ink); font: 500 13px "Noto Sans KR", sans-serif; cursor: pointer; }
+button.b:hover { background: #262a42; }
+button.b.pri { background: var(--gold); color: #17140a; border-color: transparent; font-weight: 700; }
+button.b.on { outline: 2px solid var(--gold); }
+.stat { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 5px 0; border-bottom: 1px dashed rgba(255,255,255,.09); color: var(--dim); }
+.stat b { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+.note { font-size: 12.5px; color: var(--dim); line-height: 1.65; margin: 8px 0 0; }
+.note b { color: var(--gold); font-weight: 700; }
+#info { position: fixed; left: 14px; bottom: 14px; width: min(430px, calc(100% - 28px)); padding: 12px 16px; font-size: 13.5px; line-height: 1.7; color: #d5d9ea; }
+#info h3 { margin: 0 0 4px; font: 700 15px "Gowun Batang", serif; color: var(--gold); cursor: pointer; display: flex; justify-content: space-between; }
+#info.min > div { display: none; }
+#info b { color: var(--gold); }
+#panelBtn { display: none; }
+canvas.chart { width: 100%; height: 90px; background: #10121e; border-radius: 10px; border: 1px solid var(--line); display: block; margin-top: 8px; }
+@media (max-width: 760px) {
+  #panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 44vh; }
+  #panel.min { max-height: 46px; overflow: hidden; }
+  #panelBtn { display: block; position: sticky; top: -14px; margin: -14px -16px 8px; padding: 12px 16px; width: calc(100% + 32px); background: #14172a; border: 0; border-bottom: 1px solid var(--line); color: var(--gold); font: 700 13px "Noto Sans KR"; text-align: left; z-index: 2; }
+  #head p { display: none; }
+  #info { top: 66px; bottom: auto; left: 8px; width: calc(100% - 16px); font-size: 12.5px; }
+  #head { left: 8px; top: 8px; }
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="head" class="card"><h1>하노이 탑과 소마 큐브</h1><p>규칙은 단순한데 풀이는 깊은 두 가지 수학 퍼즐입니다.</p></div>
+<div id="panel" class="card"><button id="panelBtn">⚙ 조절판 접기 · 펴기</button></div>
+<div id="info" class="card"><h3><span>ⓘ 퍼즐 속의 수학</span><span>▾</span></h3><div><b>하노이 탑</b>은 1883년 프랑스 수학자 뤼카가 만든 퍼즐입니다. 원판 n 개를 옮기려면 위의 n − 1 개를 먼저 옆으로 치우고, 가장 큰 원판을 옮긴 뒤, 치워 둔 n − 1 개를 다시 올려야 합니다. 그래서 횟수는 a(n) = 2a(n − 1) + 1 이고 풀면 <b>2ⁿ − 1</b> 입니다. 원판 64개를 1초에 하나씩 옮기면 약 5800억 년이 걸립니다. <b>소마 큐브</b>는 1933년 덴마크의 피트 헤인이 양자역학 강의를 듣다 떠올렸습니다. 조각 7개로 3 × 3 × 3 정육면체를 만드는 방법은 돌리거나 뒤집어 같은 것을 하나로 세면 240가지입니다.</div></div>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+// ───────── 공용 틀: 장면 · 조명 · 조절판 ─────────
+const canvas = document.getElementById("c");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b0c13);
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.05, 400);
+const controls = new OrbitControls(camera, canvas); controls.enableDamping = true; controls.dampingFactor = 0.08;
+scene.add(new THREE.HemisphereLight(0xfff1dc, 0x2b2a33, 1.15));
+const sun = new THREE.DirectionalLight(0xffffff, 1.9); sun.position.set(6, 12, 9); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 50 }); sun.shadow.bias = -0.0004;
+scene.add(sun); scene.add(sun.target);
+const fill = new THREE.PointLight(0xffc98a, 30, 60, 1.6); fill.position.set(-8, 6, -6); scene.add(fill);
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); refit(); });
+// 세로로 좁은 화면에서는 가로가 잘리지 않게 카메라를 그만큼 뒤로 뺀다
+let fitK = 1;
+function refit(fresh) {
+  if (fresh) fitK = 1;
+  const k = Math.max(1, Math.min(2.3, 0.95 / camera.aspect)), d = camera.position.clone().sub(controls.target).multiplyScalar(k / fitK);
+  camera.position.copy(controls.target).add(d); fitK = k;
+}
+
+const GOLD = 0xffd98a, SKY = 0x8fd0ff, PINK = 0xff8fb8, MINT = 0x8be8b0, LILAC = 0xc9b0ff, SLATE = 0x30323f;
+const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.15, ...o });
+function addFloor(y = 0, size = 60) {
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(size, size), std(0x15161d, { roughness: 0.9 }));
+  f.rotation.x = -Math.PI / 2; f.position.y = y; f.receiveShadow = true; scene.add(f);
+  const g = new THREE.GridHelper(size, size, 0x5a4c36, 0x24252f); g.position.y = y + 0.002; scene.add(g);
+  return f;
+}
+function textSprite(text, color = "#eef0f8", h = 0.5) {
+  const cv = document.createElement("canvas"), g = cv.getContext("2d"), F = '700 64px "Noto Sans KR", sans-serif';
+  g.font = F; cv.width = Math.ceil(g.measureText(text).width) + 24; cv.height = 84;
+  g.font = F; g.fillStyle = color; g.textBaseline = "middle"; g.textAlign = "center"; g.fillText(text, cv.width / 2, 44);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
+  s.scale.set(h * cv.width / cv.height, h, 1); return s;
+}
+function clearGroup(g) { for (const o of [...g.children]) { g.remove(o); o.traverse?.((m) => { m.geometry?.dispose(); if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((x) => { x.map?.dispose(); x.dispose(); }); }); } }
+
+const panel = document.getElementById("panel");
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+let btnRow = null;
+const ui = {
+  head(t) { btnRow = null; panel.appendChild(el("h2", "", t)); },
+  slider(label, min, max, step, val, fmt, fn) {
+    btnRow = null; const r = el("div", "row"), lb = el("label", "", `<span>${label}</span><b></b>`), inp = el("input");
+    Object.assign(inp, { type: "range", min, max, step, value: val }); r.append(lb, inp); panel.appendChild(r);
+    const show = () => { lb.lastChild.textContent = fmt(+inp.value); };
+    inp.addEventListener("input", () => { show(); fn(+inp.value); }); show();
+    return { get: () => +inp.value, set(v, fire = false) { inp.value = v; show(); if (fire) fn(+inp.value); }, row: r };
+  },
+  select(label, opts, val, fn) {
+    btnRow = null; const r = el("div", "row"), s = el("select");
+    r.appendChild(el("label", "", `<span>${label}</span>`));
+    for (const [v, t] of opts) { const o = el("option", "", t); o.value = v; s.appendChild(o); }
+    s.value = val; s.addEventListener("change", () => fn(s.value)); r.appendChild(s); panel.appendChild(r);
+    return { get: () => s.value, set(v) { s.value = v; } };
+  },
+  button(label, fn, pri = false) {
+    if (!btnRow) { btnRow = el("div", "btns"); panel.appendChild(btnRow); }
+    const b = el("button", "b" + (pri ? " pri" : ""), label); b.addEventListener("click", () => fn(b)); btnRow.appendChild(b); return b;
+  },
+  toggle(label, val, fn) { const b = ui.button(label, () => { val = !val; b.classList.toggle("on", val); fn(val); }); b.classList.toggle("on", val); return { get: () => val, set(v) { val = v; b.classList.toggle("on", v); } }; },
+  stat(label) { btnRow = null; const s = el("div", "stat", `<span>${label}</span><b>–</b>`); panel.appendChild(s); return (t) => { s.lastChild.textContent = t; }; },
+  note(html) { btnRow = null; const n = el("p", "note", html); panel.appendChild(n); return n; },
+  chart() { btnRow = null; const c = el("canvas", "chart"); c.width = 520; c.height = 180; panel.appendChild(c); return c; },
+};
+// 좁은 화면에서 조절판을 펴면 그 높이만큼 장면을 위로 올려 가려지지 않게 한다
+function viewShift() {
+  const open = innerWidth < 760 && !panel.classList.contains("min");
+  if (open) camera.setViewOffset(innerWidth, innerHeight, 0, Math.round(panel.offsetHeight * 0.42), innerWidth, innerHeight); else camera.clearViewOffset();
+}
+document.getElementById("panelBtn").onclick = () => { panel.classList.toggle("min"); viewShift(); };
+addEventListener("resize", viewShift);
+const infoEl = document.getElementById("info"); infoEl.querySelector("h3").onclick = () => infoEl.classList.toggle("min");
+if (innerWidth < 760) { infoEl.classList.add("min"); panel.classList.add("min"); }
+const frames = []; const onFrame = (f) => frames.push(f);
+const clock = new THREE.Clock();
+function loop() {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  for (const f of frames) f(dt, t);
+  controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop);
+}
+
+// ───────── 체험관 ─────────
+addFloor(0, 50);
+const hanoi = new THREE.Group(), soma = new THREE.Group(); scene.add(hanoi, soma);
+let mode = "hanoi";
+const sec = (fn) => { const a = panel.children.length; fn(); return [...panel.children].slice(a); };
+
+// ───────── 하노이 탑 ─────────
+const PX = [-3.7, 0, 3.7], DH = 0.36, TOP = 4.6, BASE = 0.3;
+let N = 4, pegs = [[], [], []], discs = [], moves = 0, sel = -1, queue = [], anim = null, speed = 1;
+{
+  const b = new THREE.Mesh(new THREE.BoxGeometry(12, BASE, 4), std(0x3a2c1c, { roughness: 0.7 })); b.position.y = BASE / 2; b.receiveShadow = b.castShadow = true; hanoi.add(b);
+}
+const pegHits = PX.map((x, i) => {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.7, 20), std(0xb08a4a, { metalness: 0.6, roughness: 0.3 })); m.position.set(x, BASE + 1.85, 0); m.castShadow = true; hanoi.add(m);
+  const lb = textSprite("ABC"[i], "#ffd98a", 0.55); lb.position.set(x, 0.45, 2.45); hanoi.add(lb);
+  const hit = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 4.6, 16), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })); hit.position.set(x, 2.3, 0); hit.userData.peg = i; hanoi.add(hit);
+  return hit;
+});
+const discY = (k) => BASE + DH * (k + 0.5);
+function resetH() {
+  for (const d of discs) { hanoi.remove(d); d.geometry.dispose(); d.material.dispose(); }
+  discs = []; pegs = [[], [], []]; moves = 0; sel = -1; queue = []; anim = null;
+  for (let i = 0; i < N; i++) {
+    const r = 0.5 + 1.05 * (N > 1 ? i / (N - 1) : 0) * Math.min(1, N / 5 + 0.2);
+    const d = new THREE.Mesh(new THREE.CylinderGeometry(r, r, DH * 0.92, 40), std(new THREE.Color().setHSL(0.08 + 0.58 * (i / Math.max(1, N - 1)), 0.72, 0.6), { roughness: 0.35 }));
+    d.castShadow = d.receiveShadow = true; hanoi.add(d); discs.push(d);
+  }
+  for (let i = N - 1; i >= 0; i--) { pegs[0].push(i); discs[i].position.set(PX[0], discY(N - 1 - i), 0); }
+  showH(); sMsg("기둥을 눌러 맨 위 원판을 집고, 다른 기둥을 눌러 내려놓으세요");
+}
+function showH() { sMoves(`${moves}번`); sMin(`2^${N} − 1 = ${2 ** N - 1}번`); }
+const top = (p) => pegs[p][pegs[p].length - 1];
+function startMove(a, b, lifted) {
+  const d = pegs[a].pop(), m = discs[d], y = discY(pegs[b].length); pegs[b].push(d); moves++; showH();
+  const pts = [m.position.clone()]; if (!lifted) pts.push(new THREE.Vector3(PX[a], TOP, 0));
+  pts.push(new THREE.Vector3(PX[b], TOP, 0), new THREE.Vector3(PX[b], y, 0));
+  anim = { m, pts, seg: 0, u: 0 };
+}
+function clickPeg(i) {
+  if (anim || queue.length) return;
+  if (sel < 0) { if (!pegs[i].length) return; sel = i; discs[top(i)].position.y = TOP; sMsg(`${"ABC"[i]} 기둥의 원판을 집었습니다`); return; }
+  if (i === sel) { discs[top(i)].position.y = discY(pegs[i].length - 1); sel = -1; sMsg("원판을 다시 내려놓았습니다"); return; }
+  if (pegs[i].length && top(i) < top(sel)) { sMsg("큰 원판은 작은 원판 위에 놓을 수 없습니다"); return; }
+  const a = sel; sel = -1; startMove(a, i, true); sMsg(`${"ABC"[a]} → ${"ABC"[i]}`);
+}
+function solveH() {
+  if (anim) return; if (sel >= 0) { discs[top(sel)].position.y = discY(pegs[sel].length - 1); sel = -1; }
+  const pos = []; pegs.forEach((p, i) => p.forEach((d) => { pos[d] = i; })); const out = [];
+  const mv = (n, t) => { if (n < 0) return; if (pos[n] === t) { mv(n - 1, t); return; } const o = 3 - pos[n] - t; mv(n - 1, o); out.push([pos[n], t]); pos[n] = t; mv(n - 1, t); };
+  mv(N - 1, 2); queue = out; sMsg(out.length ? `지금 자리에서 ${out.length}번 더 옮기면 끝납니다` : "이미 다 옮겼습니다");
+}
+onFrame((dt) => {
+  if (mode !== "hanoi") return;
+  if (!anim && queue.length) { const [a, b] = queue.shift(); startMove(a, b, false); }
+  if (!anim) return;
+  let left = dt * 9 * speed;
+  while (anim && left > 0) {
+    const p = anim.pts[anim.seg], q = anim.pts[anim.seg + 1], L = p.distanceTo(q) || 1e-6, step = Math.min(left, (1 - anim.u) * L);
+    anim.u += step / L; left -= step; anim.m.position.lerpVectors(p, q, anim.u);
+    if (anim.u >= 0.9999) { anim.seg++; anim.u = 0; if (anim.seg >= anim.pts.length - 1) { anim.m.position.copy(q); anim = null; if (pegs[2].length === N && !queue.length) sMsg(moves === 2 ** N - 1 ? `완성! 가장 적은 횟수 ${moves}번으로 옮겼습니다` : `완성! ${moves}번 걸렸습니다 (가장 적게는 ${2 ** N - 1}번)`); } }
+  }
+});
+
+// ───────── 소마 큐브 ─────────
+const PIECES = [
+  { n: "V", c: 0xffd98a, cells: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] },
+  { n: "L", c: 0x8fd0ff, cells: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 0]] },
+  { n: "T", c: 0xff8fb8, cells: [[0, 0, 0], [1, 0, 0], [2, 0, 0], [1, 1, 0]] },
+  { n: "Z", c: 0x8be8b0, cells: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [2, 1, 0]] },
+  { n: "A", c: 0xc9b0ff, cells: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 1]] },
+  { n: "B", c: 0xff9f7a, cells: [[0, 0, 1], [1, 0, 1], [1, 1, 1], [1, 1, 0]] },
+  { n: "P", c: 0xe8ecff, cells: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]] },
+];
+const ROTS = [];
+for (const p of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) for (let s = 0; s < 8; s++) {
+  const sg = [s & 1 ? -1 : 1, s & 2 ? -1 : 1, s & 4 ? -1 : 1], par = (p[0] === 0 && p[1] === 1) || (p[0] === 1 && p[1] === 2) || (p[0] === 2 && p[1] === 0) ? 1 : -1;
+  if (par * sg[0] * sg[1] * sg[2] === 1) ROTS.push((c) => [sg[0] * c[p[0]], sg[1] * c[p[1]], sg[2] * c[p[2]]]);
+}
+const PLACE = PIECES.map((pc) => {
+  const seen = new Set(), out = [];
+  for (const R of ROTS) {
+    const cs = pc.cells.map(R), mn = [0, 1, 2].map((k) => Math.min(...cs.map((c) => c[k]))), base = cs.map((c) => c.map((v, k) => v - mn[k])), mx = [0, 1, 2].map((k) => Math.max(...base.map((c) => c[k])));
+    for (let x = 0; x < 3 - mx[0]; x++) for (let y = 0; y < 3 - mx[1]; y++) for (let z = 0; z < 3 - mx[2]; z++) {
+      const cells = base.map((c) => [c[0] + x, c[1] + y, c[2] + z]); let mask = 0; for (const c of cells) mask |= 1 << (c[0] + 3 * c[1] + 9 * c[2]);
+      if (!seen.has(mask)) { seen.add(mask); out.push({ mask, cells, low: mask & -mask }); }
+    }
+  }
+  return out;
+});
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function solveSoma() {
+  const res = new Array(7), order = shuffle([0, 1, 2, 3, 4, 5, 6]), lists = PLACE.map((l) => shuffle([...l]));
+  const rec = (mask, used) => {
+    if (mask === (1 << 27) - 1) return true; const low = ~mask & (mask + 1);
+    for (const p of order) { if (used & (1 << p)) continue; for (const pl of lists[p]) if (pl.low === low && !(pl.mask & mask)) { res[p] = pl; if (rec(mask | pl.mask, used | (1 << p))) return true; } }
+    return false;
+  };
+  return rec(0, 0) ? res : null;
+}
+let parts = [], placed = 7, spread = 0, playS = false, playT = 0, nSol = 0;
+const SC = new THREE.Vector3(0, 2.1, 0), cellPos = (c) => new THREE.Vector3(c[0] - 1, c[1] - 1, c[2] - 1).add(SC);
+const boxG = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+function newSolution() {
+  const sol = solveSoma(); if (!sol) return; nSol++;
+  for (const p of parts) soma.remove(p.g); parts = [];
+  const idx = [0, 1, 2, 3, 4, 5, 6].sort((a, b) => Math.min(...sol[a].cells.map((c) => c[1] * 10 + c[2])) - Math.min(...sol[b].cells.map((c) => c[1] * 10 + c[2])));
+  idx.forEach((pi, k) => {
+    const g = new THREE.Group(), mat = std(PIECES[pi].c, { roughness: 0.4 }), cen = new THREE.Vector3();
+    for (const c of sol[pi].cells) { const m = new THREE.Mesh(boxG, mat); m.position.copy(cellPos(c)); m.castShadow = m.receiveShadow = true; g.add(m); cen.add(m.position); }
+    cen.multiplyScalar(1 / sol[pi].cells.length);
+    const a = (k / 7) * Math.PI * 2 + 0.4, tray = new THREE.Vector3(Math.cos(a) * 5.6, 1.3, Math.sin(a) * 4.2).sub(cen);
+    const lb = textSprite(PIECES[pi].n, "#ffffff", 0.5); lb.position.copy(cen).add(new THREE.Vector3(0, 1.6, 0)); g.add(lb);
+    g.position.copy(tray); soma.add(g); parts.push({ g, cen, tray, lb });
+  });
+  sSol(`${nSol}번째로 찾은 풀이`);
+}
+onFrame((dt) => {
+  if (mode !== "soma") return;
+  if (playS) { playT += dt; if (playT > 0.9) { playT = 0; if (placed < 7) sPlaced.set(placed + 1, true); else { playS = false; } } }
+  parts.forEach((p, k) => {
+    const tgt = k < placed ? p.cen.clone().sub(SC).multiplyScalar(spread * 1.5) : p.tray;
+    p.g.position.lerp(tgt, 1 - Math.exp(-dt * 6)); p.lb.visible = k >= placed || spread > 0.25;
+  });
+});
+
+// ───────── 조절판 ─────────
+ui.head("퍼즐 고르기");
+ui.select("퍼즐", [["hanoi", "하노이 탑"], ["soma", "소마 큐브"]], mode, setMode);
+let sMoves, sMin, msgEl, sSol, sPlaced;
+const sMsg = (t) => { msgEl.innerHTML = "<b>" + t + "</b>"; };
+const secH = sec(() => {
+  ui.head("하노이 탑");
+  ui.slider("원판 수", 1, 8, 1, N, (v) => v + "개", (v) => { N = v; resetH(); });
+  ui.slider("옮기는 빠르기", 0.3, 6, 0.1, speed, (v) => v.toFixed(1) + "배", (v) => { speed = v; });
+  ui.button("▶ 풀이 보기", solveH, true); ui.button("처음부터", resetH);
+  sMoves = ui.stat("옮긴 횟수"); sMin = ui.stat("가장 적은 횟수");
+  msgEl = ui.note("");
+  ui.note("규칙은 둘뿐입니다. 한 번에 원판 하나만 옮기고, 큰 원판을 작은 원판 위에 놓지 않습니다. 원판이 하나 늘 때마다 가장 적은 횟수는 <b>두 배보다 1 많아집니다</b>.");
+});
+const secS = sec(() => {
+  ui.head("소마 큐브");
+  sPlaced = ui.slider("끼운 조각 수", 0, 7, 1, placed, (v) => v + "개", (v) => { placed = v; });
+  ui.slider("벌려 보기", 0, 1, 0.01, spread, (v) => Math.round(v * 100) + "%", (v) => { spread = v; });
+  ui.button("▶ 하나씩 끼우기", () => { sPlaced.set(0, true); playS = true; playT = 0.4; }, true);
+  ui.button("다른 풀이", () => { newSolution(); });
+  sSol = ui.stat("풀이"); const a = ui.stat("조각"), b = ui.stat("작은 정육면체"), c = ui.stat("서로 다른 풀이");
+  a("7개 (V · L · T · Z · A · B · P)"); b("3 + 4 × 6 = 27개"); c("240가지");
+  ui.note("작은 정육면체 3~4개를 붙여 만든 조각 가운데 <b>꺾인 것만</b> 모으면 꼭 7개이고, 합치면 3 × 3 × 3 정육면체가 됩니다. A 와 B 는 서로 거울에 비친 모양이라 돌려서는 겹쳐지지 않습니다.");
+});
+function setMode(m) {
+  mode = m; hanoi.visible = m === "hanoi"; soma.visible = m === "soma";
+  for (const e of secH) e.style.display = m === "hanoi" ? "" : "none"; for (const e of secS) e.style.display = m === "soma" ? "" : "none";
+  if (m === "hanoi") { camera.position.set(0, 6.2, 12); controls.target.set(0, 1.6, 0); } else { camera.position.set(6.5, 7.5, 10.5); controls.target.set(0, 1.8, 0); }
+  if (camera.aspect < 0.8) camera.position.sub(controls.target).multiplyScalar(m === "hanoi" ? 1.45 : 1.1).add(controls.target);
+  refit(true); viewShift();
+}
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(); let dn = null;
+canvas.addEventListener("pointerdown", (e) => { dn = [e.clientX, e.clientY]; });
+canvas.addEventListener("pointerup", (e) => {
+  if (!dn || Math.hypot(e.clientX - dn[0], e.clientY - dn[1]) > 7 || mode !== "hanoi") return;
+  const r = canvas.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera);
+  const h = ray.intersectObjects(pegHits)[0]; if (h) clickPeg(h.object.userData.peg);
+});
+window.__lab = { clickPeg, solveH };
+resetH(); newSolution(); setMode("hanoi");
+
+refit();
+loop();
+</script>
+<script id="gallery-back">(function(){try{
+var emb=window.top!==window,K="fromMathCenter",q=new URLSearchParams(location.search),r=document.referrer||"";
+if(!emb&&(q.has("from")||/math-3d-center/.test(r))){try{sessionStorage.setItem(K,"1")}catch(e){}}
+var on=emb;if(!emb){try{on=sessionStorage.getItem(K)==="1"}catch(e){on=q.has("from")||/math-3d-center/.test(r)}}
+if(!on)return;
+var s=location.pathname.split("/").filter(Boolean)[0]||location.hostname.split(".")[0],a;
+function fs(){return document.fullscreenElement||document.webkitFullscreenElement||null}
+function place(){if(!a)return;var f=fs(),host=(f&&f.appendChild&&!/^(CANVAS|VIDEO|IMG)$/.test(f.tagName))?f:document.body;
+if(a.parentNode!==host)host.appendChild(a);a.style.display=(emb&&!f)?"none":"";}
+function add(){if(document.getElementById("galleryBackBtn"))return;a=document.createElement("a");a.id="galleryBackBtn";
+a.href="https://infgrp.github.io/math-3d-center/#"+s;a.textContent="← 복도로 나가기";
+a.style.cssText="position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:2147483647;padding:9px 18px;border-radius:999px;font:700 14px 'Noto Sans KR',system-ui,sans-serif;color:#0a0d1c;background:#ffb35c;text-decoration:none;box-shadow:0 6px 22px rgba(0,0,0,.5);opacity:.92";
+a.draggable=false;a.title="끌어서 옮길 수 있어요";a.style.touchAction="none";a.style.userSelect="none";a.style.webkitUserSelect="none";a.style.cursor="pointer";
+var P=null,st=null,mv=false,PK="mc.backPos";try{P=JSON.parse(localStorage.getItem(PK))}catch(e){}
+function put(){if(!P||typeof P.x!=="number")return;var w=a.offsetWidth||170,h=a.offsetHeight||38,W=innerWidth,H=innerHeight;
+a.style.left=Math.min(Math.max(P.x*W,w/2+6),Math.max(w/2+6,W-w/2-6))+"px";a.style.top=Math.min(Math.max(P.y*H,h/2+6),Math.max(h/2+6,H-h/2-6))+"px";a.style.transform="translate(-50%,-50%)";}
+a.addEventListener("pointerdown",function(e){if(e.button)return;var r=a.getBoundingClientRect();st={x:e.clientX,y:e.clientY,cx:r.left+r.width/2,cy:r.top+r.height/2,id:e.pointerId};mv=false});
+a.addEventListener("pointermove",function(e){if(!st||e.pointerId!==st.id)return;var dx=e.clientX-st.x,dy=e.clientY-st.y;if(!mv){if(Math.sqrt(dx*dx+dy*dy)<8)return;mv=true;try{a.setPointerCapture(st.id)}catch(x){}}P={x:(st.cx+dx)/innerWidth,y:(st.cy+dy)/innerHeight};put()});
+function end(){if(!st)return;st=null;if(mv){try{localStorage.setItem(PK,JSON.stringify(P))}catch(x){}setTimeout(function(){mv=false},0)}}
+a.addEventListener("pointerup",end);a.addEventListener("pointercancel",end);
+a.addEventListener("click",function(e){if(mv){e.preventDefault();e.stopImmediatePropagation()}},true);
+window.addEventListener("resize",put);
+a.addEventListener("click",function(e){var f=fs();
+if(emb){e.preventDefault();try{if(f)(document.exitFullscreen||document.webkitExitFullscreen).call(document)}catch(x){}
+try{parent.postMessage({type:"gallery-close-lab"},"*")}catch(x){}}
+else if(f){try{(document.exitFullscreen||document.webkitExitFullscreen).call(document)}catch(x){}}});
+place();put();}
+document.addEventListener("fullscreenchange",place);document.addEventListener("webkitfullscreenchange",place);
+if(document.body)add();else document.addEventListener("DOMContentLoaded",add);
+}catch(e){}})();</script>
+</body>
+</html>
