@@ -73,19 +73,77 @@ function scramble() {
   });
   check(); msg("섞었습니다. 조각을 돌리고 뒤집어 그림자를 채워 보세요");
 }
-function setTarget(i) { ti = i; tgt = TARGETS[i][1]; layout(); scatter(); }
-const sameSet = (a, b) => a.every((v) => b.some((w) => Math.hypot(v[0] - w[0], v[1] - w[1]) < 0.05));
-// 미리 찾은 풀이에서 아직 제자리가 아닌 조각 하나를 옮긴다
+function setTarget(i) { ti = i; tgt = TARGETS[i][1]; grid = null; plan = null; layout(); scatter(); }
+// ── 스스로 풀기 ── 바르게 놓인 조각은 어떤 풀이로 맞춰 가던 것이든 그대로 두고, 남은 자리를 나머지 조각으로 채운다.
+// 정사각형 한 칸을 대각선으로 4등분한 작은 삼각형(1/4칸)을 단위로 삼아, 남은 1/4칸들을 조각 자리로 빈틈없이 덮는 경우를 백트래킹으로 찾는다.
+const AREA = { L: 8, M: 4, S: 2, Q: 4, P: 4 }; // 1/4칸 개수
+const qc = (i, j, q) => [[i + 0.5, j + 1 / 6], [i + 5 / 6, j + 0.5], [i + 0.5, j + 5 / 6], [i + 1 / 6, j + 0.5]][q];
+const vkey = (vs) => vs.map((v) => Math.round(v[0] * 1e4) + ":" + Math.round(v[1] * 1e4)).sort().join("|");
+let grid = null, plan = null;
+function quarters(vs, idx) {
+  const xs = vs.map((v) => v[0]), ys = vs.map((v) => v[1]), out = [];
+  for (let i = Math.floor(Math.min(...xs) + 1e-6); i < Math.ceil(Math.max(...xs) - 1e-6); i++) for (let j = Math.floor(Math.min(...ys) + 1e-6); j < Math.ceil(Math.max(...ys) - 1e-6); j++)
+    for (let q = 0; q < 4; q++) { const c = qc(i, j, q); if (inPoly(c, vs)) { const k = idx.get(i + "," + j + "," + q); if (k === undefined) return null; out.push(k); } }
+  return out;
+}
+// 목표 모양 안의 1/4칸과, 조각마다 놓일 수 있는 자리(90° 돌리기 · 뒤집기 · 정수 칸 옮기기)를 미리 모두 만든다
+function buildGrid() {
+  const idx = new Map(); let n = 0; const xs = tgt.map((v) => v[0]), ys = tgt.map((v) => v[1]);
+  const X0 = Math.floor(Math.min(...xs)), X1 = Math.ceil(Math.max(...xs)), Y0 = Math.floor(Math.min(...ys)), Y1 = Math.ceil(Math.max(...ys));
+  for (let i = X0; i < X1; i++) for (let j = Y0; j < Y1; j++) for (let q = 0; q < 4; q++) if (inPoly(qc(i, j, q), tgt)) idx.set(i + "," + j + "," + q, n++);
+  const pl = {}, byQ = {}, byKey = {};
+  for (const k of Object.keys(BASE)) { pl[k] = []; byQ[k] = Array.from({ length: n }, () => []); byKey[k] = new Map();
+    for (let r = 0; r < 4; r++) for (let f = 0; f < 2; f++) for (let x = X0 - 2; x <= X1 + 2; x++) for (let y = Y0 - 2; y <= Y1 + 2; y++) {
+      const st = { a: (r * Math.PI) / 2, f: !!f, t: [x, y] }, vs = verts({ k, ...st }), key = vkey(vs); if (byKey[k].has(key)) continue;
+      const qs = quarters(vs, idx); if (!qs || qs.length !== AREA[k]) continue;
+      const P = { k, st, qs }; pl[k].push(P); byKey[k].set(key, P); qs.forEach((q) => byQ[k][q].push(P)); } }
+  grid = { n, pl, byQ, byKey };
+}
+function cover(filled, need) {
+  const out = [];
+  const rec = () => {
+    let e = -1; for (let i = 0; i < grid.n; i++) if (!filled[i]) { e = i; break; } if (e < 0) return true;
+    for (const k in need) { if (!need[k]) continue; for (const P of grid.byQ[k][e]) {
+      if (P.qs.some((q) => filled[q])) continue; P.qs.forEach((q) => { filled[q] = 1; }); need[k]--; out.push(P);
+      if (rec()) return true; P.qs.forEach((q) => { filled[q] = 0; }); need[k]++; out.pop(); } }
+    return false;
+  };
+  return rec() ? out : null;
+}
+const local = (p) => verts(p).map((v) => [v[0] - off[0], v[1] - off[1]]);
+const sig = () => parts.map((p) => [p.a.toFixed(3), +p.f, p.t[0].toFixed(3), p.t[1].toFixed(3)].join()).join("|");
+// 바르게 놓인 조각 가운데 가장 많이 남길 수 있는 묶음 + 나머지 자리
+function makePlan() {
+  if (!grid) buildGrid();
+  const okP = parts.filter((p) => p.ok).map((p) => ({ p, P: grid.byKey[p.k].get(vkey(local(p))) })).filter((o) => o.P);
+  const subs = [...Array(1 << okP.length).keys()].sort((a, b) => pop(b) - pop(a));
+  for (const m of subs) {
+    const keep = okP.filter((_, i) => (m >> i) & 1), filled = new Uint8Array(grid.n), need = { L: 2, M: 1, S: 2, Q: 1, P: 1 };
+    keep.forEach((o) => { o.P.qs.forEach((q) => { filled[q] = 1; }); need[o.p.k]--; });
+    const sol = cover(filled, need); if (!sol) continue;
+    const ks = new Set(keep.map((o) => o.p)), freeP = parts.filter((p) => !ks.has(p));
+    const place = sol.map((P) => { const p = freeP.splice(freeP.findIndex((q) => q.k === P.k), 1)[0]; return { p, st: P.st }; });
+    return { keepSet: ks, keep: keep.length, out: parts.filter((p) => p.ok && !ks.has(p)), place };
+  }
+  return null;
+}
+const pop = (m) => { let c = 0; while (m) { c += m & 1; m >>= 1; } return c; };
+function aside(o) { const i = parts.indexOf(o), c0 = cen(verts({ k: o.k, a: o.a, f: o.f, t: [0, 0] })); o.t = [HOMES[i][0] - c0[0], HOMES[i][1] - c0[1]]; }
 function hint() {
-  const sol = TARGETS[ti][2].map(([k, r, f, x, y]) => ({ k, st: { a: (r * Math.PI) / 2, f: !!f, t: [x + off[0], y + off[1]] } }));
-  const used = new Set(), free = new Set(parts);
-  for (const s of sol) { const p = [...free].find((q) => q.k === s.k && sameSet(verts(q), verts(q, s.st))); if (p) { used.add(s); free.delete(p); } }
-  const s = sol.find((x) => !used.has(x)); if (!s) { msg("이미 완성했습니다"); return false; }
-  const p = [...free].find((q) => q.k === s.k);
-  // 풀이 자리에 다른 조각이 있으면 옆으로 비킨다
-  const dst = verts(p, s.st);
-  parts.forEach((o, i) => { if (o !== p && free.has(o) && samples(verts(o)).some((q) => inPoly(q, dst))) { const c0 = cen(verts({ k: o.k, a: o.a, f: o.f, t: [0, 0] })); o.t = [HOMES[i][0] - c0[0], HOMES[i][1] - c0[1]]; } });
-  setState(p, s.st); sel = p; check(); if (!done) msg(`${NAME[p.k]}을(를) 놓았습니다 · 남은 조각 ${sol.length - used.size - 1}개`); return true;
+  if (done) { msg("이미 완성했습니다"); return false; }
+  if (!plan || plan.sig !== sig()) {
+    plan = makePlan(); if (!plan) { queue = 0; msg("풀이를 찾지 못했습니다"); return false; }
+    const kept = plan.keep ? `바르게 놓인 ${plan.keep}조각은 그대로 두고 ` : "";
+    msg(plan.out.length ? `${kept}${plan.out.length}조각을 빼야 채울 수 있습니다` : `${kept}나머지 ${plan.place.length}조각으로 채웁니다`);
+  }
+  if (plan.out.length) { const o = plan.out.shift(); aside(o); moves++; sel = o; check(); plan.sig = sig(); return true; }
+  const nx = plan.place.shift(); if (!nx) return false; const { p, st } = nx;
+  const g = { a: st.a + 2 * Math.PI * Math.round((p.a - st.a) / (2 * Math.PI)), f: st.f, t: [st.t[0] + off[0], st.t[1] + off[1]] };
+  // 그 자리를 막고 있는 조각은 옆으로 비킨다
+  const dst = verts(p, g);
+  parts.forEach((o) => { if (o !== p && !plan.keepSet.has(o) && samples(verts(o)).some((q) => inPoly(q, dst))) aside(o); });
+  setState(p, g); sel = p; check(); plan.sig = sig();
+  if (!done) msg(`${NAME[p.k]}을(를) 놓았습니다 · 남은 조각 ${plan.place.length}개`); return true;
 }
 const partAt = (e) => { const h = hit(e, meshes); return h ? h.object.userData.part : null; };
 
@@ -111,7 +169,7 @@ export default {
     msg = ui.msg();
     ui.button("💡 다음 한 조각", () => { queue = 0; hint(); }); ui.button("🤖 스스로 풀기", () => { queue = 1; qT = 0.6; });
     ui.button("🔀 섞기", scramble); ui.button("가지런히 놓기", scatter);
-    ui.note("<b>스스로 풀기</b>는 이미 제자리에 놓인 조각은 두고, 나머지를 하나씩 풀이 자리로 옮깁니다. 그 자리를 막고 있는 조각은 옆으로 비킵니다.");
+    ui.note("<b>스스로 풀기</b>는 그림자 안에 바르게 놓인 조각을 — 어떤 풀이로 맞춰 가던 것이든 — 그대로 두고, 남은 자리를 나머지 조각으로 채우는 방법을 찾습니다. 정사각형 한 칸을 대각선으로 4등분한 작은 삼각형을 단위로 삼아 백트래킹합니다. 남은 자리를 채울 수 없으면 가장 적게 빼고 풉니다.");
     ui.note("평행사변형만은 뒤집어야 맞는 모양이 있습니다. 나머지 조각은 뒤집어도 돌린 것과 같습니다.");
     setTarget(0);
   },
@@ -145,5 +203,8 @@ export default {
     if (K === "r") turn(sel, Math.PI / 4); else if (K === "e") turn(sel, -Math.PI / 4); else if (K === "f") turn(sel, 0, true);
     else if (K === "escape") { sel = null; check(); } else return false; return true;
   },
-  test: { scramble, get queue() { return queue; }, get parts() { return parts; }, hint, get done() { return done; }, scr: (i) => { const c = cen(verts(parts[i])); return toScreen(W(c[0], c[1]).setY(0.3)); }, poly: () => tgt.map((v) => [v[0] + off[0], v[1] + off[1]]), W },
+  test: { pl: () => { if (!grid) buildGrid(); return grid.pl; }, allSols: () => { if (!grid) buildGrid(); const out = [], f = new Uint8Array(grid.n), need = { L: 2, M: 1, S: 2, Q: 1, P: 1 }, cur = [];
+    const rec = () => { let e = -1; for (let i = 0; i < grid.n; i++) if (!f[i]) { e = i; break; } if (e < 0) { out.push(cur.map((P) => ({ k: P.k, a: P.st.a, f: P.st.f, t: P.st.t }))); return; }
+      for (const k in need) { if (!need[k]) continue; for (const P of grid.byQ[k][e]) { if (P.qs.some((q) => f[q])) continue; P.qs.forEach((q) => { f[q] = 1; }); need[k]--; cur.push(P); rec(); P.qs.forEach((q) => { f[q] = 0; }); need[k]++; cur.pop(); } } };
+    rec(); return out; }, check, off: () => off, sols: () => TARGETS[ti][2], scramble, get plan() { return plan; }, makePlan, aside, setTarget, get queue() { return queue; }, get parts() { return parts; }, hint, get done() { return done; }, scr: (i) => { const c = cen(verts(parts[i])); return toScreen(W(c[0], c[1]).setY(0.3)); }, poly: () => tgt.map((v) => [v[0] + off[0], v[1] + off[1]]), W },
 };
