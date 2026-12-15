@@ -1,6 +1,6 @@
 // 칠교판: 일곱 조각을 끌고 돌리고 뒤집어 그림자 모양을 채운다
 // 평면 좌표 (x, y) 는 정사각형 조각의 한 변을 1 로 둔 단위. 화면에서는 X = x·S, Z = −y·S.
-import { THREE, std, ui, hit, floorHit, toScreen, GOLD, toast } from "./core.js";
+import { THREE, std, ui, hit, floorHit, toScreen, GOLD, toast, toastOff } from "./core.js";
 
 const S = 1.25, H = 0.32;
 const BASE = { L: [[0, 0], [2, 0], [0, 2]], M: [[0, 0], [2, 0], [1, 1]], S: [[0, 0], [1, 0], [0, 1]], Q: [[0, 0], [1, 0], [1, 1], [0, 1]], P: [[0, 0], [1, 0], [2, 1], [1, 1]] };
@@ -56,9 +56,22 @@ function layout() {
 }
 const HOMES = [[-7.2, 2.2], [-7.6, -2.4], [6.4, 2.6], [7.2, -0.6], [5.6, -3.2], [-4.6, -4.4], [3.8, 4.6]];
 function scatter() {
-  moves = 0; done = false; sel = null; queue = 0;
+  toastOff(); moves = 0; done = false; sel = null; queue = 0;
   parts.forEach((p, i) => { p.a = (((i * 3) % 8) * Math.PI) / 4; p.f = false; const c0 = cen(verts({ k: p.k, a: p.a, f: false, t: [0, 0] })); p.t = [HOMES[i][0] - c0[0], HOMES[i][1] - c0[1]]; });
   check(); msg("조각을 끌어 가운데 검은 그림자를 채워 보세요");
+}
+// 섞기: 아무렇게나 돌리고 뒤집어, 두세 조각은 그림자 위에 겹쳐 놓고 나머지는 둘레에 흩는다
+function scramble() {
+  toastOff(); moves = 0; done = false; sel = null; queue = 0;
+  const inside = new Set([...Array(7).keys()].sort(() => Math.random() - 0.5).slice(0, 2 + Math.floor(Math.random() * 2)));
+  const ang = [...Array(7).keys()].map((i) => (i / 7) * Math.PI * 2 + Math.random() * 0.5).sort(() => Math.random() - 0.5);
+  parts.forEach((p, i) => {
+    p.a = (Math.floor(Math.random() * 8) * Math.PI) / 4; p.f = Math.random() < 0.5;
+    const c0 = cen(verts({ k: p.k, a: p.a, f: p.f, t: [0, 0] }));
+    const at = inside.has(i) ? [(Math.random() - 0.5) * 2.2, (Math.random() - 0.5) * 1.6] : [Math.cos(ang[i]) * 6.6, Math.sin(ang[i]) * 3.9];
+    p.t = [at[0] - c0[0], at[1] - c0[1]];
+  });
+  check(); msg("섞었습니다. 조각을 돌리고 뒤집어 그림자를 채워 보세요");
 }
 function setTarget(i) { ti = i; tgt = TARGETS[i][1]; layout(); scatter(); }
 const sameSet = (a, b) => a.every((v) => b.some((w) => Math.hypot(v[0] - w[0], v[1] - w[1]) < 0.05));
@@ -72,7 +85,7 @@ function hint() {
   // 풀이 자리에 다른 조각이 있으면 옆으로 비킨다
   const dst = verts(p, s.st);
   parts.forEach((o, i) => { if (o !== p && free.has(o) && samples(verts(o)).some((q) => inPoly(q, dst))) { const c0 = cen(verts({ k: o.k, a: o.a, f: o.f, t: [0, 0] })); o.t = [HOMES[i][0] - c0[0], HOMES[i][1] - c0[1]]; } });
-  setState(p, s.st); sel = p; check(); if (!done) msg(`${NAME[p.k]}을(를) 놓았습니다`); return true;
+  setState(p, s.st); sel = p; check(); if (!done) msg(`${NAME[p.k]}을(를) 놓았습니다 · 남은 조각 ${sol.length - used.size - 1}개`); return true;
 }
 const partAt = (e) => { const h = hit(e, meshes); return h ? h.object.userData.part : null; };
 
@@ -96,8 +109,9 @@ export default {
     ui.button("⇋ 뒤집기 F", () => turn(sel, 0, true));
     selT = ui.stat("고른 조각"); sName = ui.stat("모양"); sOk = ui.stat("제자리 조각"); sMoves = ui.stat("움직인 횟수");
     msg = ui.msg();
-    ui.button("💡 한 조각 도와주기", () => { queue = 0; hint(); }); ui.button("끝까지 보여 주기", () => { queue = 1; qT = 0.6; });
-    ui.button("다시 흩기", scatter);
+    ui.button("💡 다음 한 조각", () => { queue = 0; hint(); }); ui.button("🤖 스스로 풀기", () => { queue = 1; qT = 0.6; });
+    ui.button("🔀 섞기", scramble); ui.button("가지런히 놓기", scatter);
+    ui.note("<b>스스로 풀기</b>는 이미 제자리에 놓인 조각은 두고, 나머지를 하나씩 풀이 자리로 옮깁니다. 그 자리를 막고 있는 조각은 옆으로 비킵니다.");
     ui.note("평행사변형만은 뒤집어야 맞는 모양이 있습니다. 나머지 조각은 뒤집어도 돌린 것과 같습니다.");
     setTarget(0);
   },
@@ -131,5 +145,5 @@ export default {
     if (K === "r") turn(sel, Math.PI / 4); else if (K === "e") turn(sel, -Math.PI / 4); else if (K === "f") turn(sel, 0, true);
     else if (K === "escape") { sel = null; check(); } else return false; return true;
   },
-  test: { get parts() { return parts; }, hint, get done() { return done; }, scr: (i) => { const c = cen(verts(parts[i])); return toScreen(W(c[0], c[1]).setY(0.3)); }, poly: () => tgt.map((v) => [v[0] + off[0], v[1] + off[1]]), W },
+  test: { scramble, get queue() { return queue; }, get parts() { return parts; }, hint, get done() { return done; }, scr: (i) => { const c = cen(verts(parts[i])); return toScreen(W(c[0], c[1]).setY(0.3)); }, poly: () => tgt.map((v) => [v[0] + off[0], v[1] + off[1]]), W },
 };

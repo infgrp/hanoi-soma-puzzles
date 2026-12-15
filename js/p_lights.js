@@ -1,5 +1,5 @@
 // 라이트 아웃: 칸을 누르면 그 칸과 상하좌우가 뒤집힌다. 모두 끄기
-import { THREE, std, ui, hit, toScreen, toast } from "./core.js";
+import { THREE, std, ui, hit, toScreen, toast, toastOff } from "./core.js";
 
 const T = 1.15;
 let G, n = 5, on = [], meshes = [], frame = null, presses = 0, done = false, plan = null, queue = 0, qT = 0, showPlan = false;
@@ -48,7 +48,7 @@ function build() {
   for (let i = 0; i < n * n; i++) { const m = new THREE.Mesh(geo, std(0x1b1e30, { roughness: 0.3, metalness: 0.1 })); m.position.copy(pos(Math.floor(i / n), i % n)).setY(0.36); m.castShadow = m.receiveShadow = true; m.userData = { i, kick: 0, v: 0 }; G.add(m); meshes.push(m); }
 }
 function newGame() {
-  build(); presses = 0; done = false; queue = 0;
+  toastOff(); build(); presses = 0; done = false; queue = 0;
   // 무작위로 눌러 만든 판이므로 언제나 풀 수 있다
   do { for (let i = 0; i < n * n; i++) if (Math.random() < 0.45) press(Math.floor(i / n), i % n, false); } while (!on.some((v) => v));
   presses = 0; plan = solve(); show(); msg("칸을 눌러 불을 모두 꺼 보세요");
@@ -64,10 +64,10 @@ export default {
     G = g;
     ui.select("판 크기", [[3, "3 × 3"], [4, "4 × 4"], [5, "5 × 5"], [6, "6 × 6"], [7, "7 × 7"]], 5, (v) => { n = +v; newGame(); });
     ui.note("칸을 <b>누르면</b> 그 칸과 상하좌우가 켜짐 ↔ 꺼짐으로 바뀝니다.");
-    ui.button("🔀 새 판", newGame, true); ui.button("모두 끄고 시작", () => { build(); presses = 0; plan = solve(); show(); msg("빈 판입니다. 눌러서 무늬를 만들어 보세요"); });
+    ui.button("🔀 섞기", newGame, true); ui.button("모두 끄고 시작", () => { build(); presses = 0; plan = solve(); show(); msg("빈 판입니다. 눌러서 무늬를 만들어 보세요"); });
     sOn = ui.stat("켜진 칸"); sPress = ui.stat("누른 횟수"); sMin = ui.stat("가장 적게 누르면");
     msg = ui.msg();
-    ui.button("💡 한 칸 도와주기", () => { queue = 0; hint(); }); ui.button("끝까지 보여 주기", () => { queue = 1; qT = 0.4; });
+    ui.button("💡 다음 한 칸", () => { queue = 0; hint(); }); ui.button("🤖 스스로 풀기", () => { queue = 1; qT = 0.4; });
     ui.button("👁 누를 칸 보기", (b) => { showPlan = !showPlan; b.classList.toggle("on", showPlan); });
     ui.note("'누를 칸 보기'를 켜면 연립방정식의 풀이(눌러야 할 칸)에 파란 테가 보입니다. 한 칸 누를 때마다 다시 풉니다.");
     newGame();
@@ -82,5 +82,5 @@ export default {
   },
   hover(e) { return cellAt(e) >= 0 ? "pointer" : ""; },
   click(e) { const i = cellAt(e); if (i >= 0) { queue = 0; press(Math.floor(i / n), i % n); } },
-  test: { get on() { return on; }, get done() { return done; }, scr: (i) => toScreen(meshes[i].position.clone().setY(0.55)), get plan() { return plan; } },
+  test: { newGame, get queue() { return queue; }, get on() { return on; }, get done() { return done; }, scr: (i) => toScreen(meshes[i].position.clone().setY(0.55)), get plan() { return plan; } },
 };

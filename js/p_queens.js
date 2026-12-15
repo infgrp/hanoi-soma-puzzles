@@ -1,5 +1,5 @@
 // N 퀸: 서로 잡을 수 없게 퀸 N 개를 판에 놓는다
-import { THREE, std, ui, hit, floorHit, toScreen, toast, camera, controls } from "./core.js";
+import { THREE, std, ui, hit, floorHit, toScreen, toast, toastOff, camera, controls } from "./core.js";
 
 const COUNT = { 4: 2, 5: 10, 6: 4, 7: 40, 8: 92, 9: 352, 10: 724 };
 let G, n = 8, Q = [], meshes = [], board = null, cells = [], drag = null, hov = null, moves = 0, done = false, found = new Set(), lines = null, queue = 0, qT = 0;
@@ -30,21 +30,38 @@ function build() {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const m = new THREE.Mesh(cg, std((r + c) % 2 ? 0x6b4a2c : 0xe8d2aa, { roughness: 0.6 })); m.position.copy(W(r, c)).setY(0.03); m.receiveShadow = true; m.userData = { r, c }; G.add(m); cells.push(m); }
   Q = [];
   for (let i = 0; i < n; i++) { const m = new THREE.Mesh(queenGeo, std(0xf4f1ea, { roughness: 0.25, metalness: 0.1 })); m.castShadow = true; const q = { r: -1, c: -1, i, m, bad: false }; m.userData.q = q; m.position.copy(trayPos(i)); G.add(m); meshes.push(m); Q.push(q); }
-  moves = 0; done = false; queue = 0; show(); msg("퀸을 끌어 판에 놓아 보세요. 같은 줄 · 같은 칸 · 대각선에 둘이 있으면 안 됩니다");
+  toastOff(); moves = 0; done = false; queue = 0; show(); msg("퀸을 끌어 판에 놓아 보세요. 같은 줄 · 같은 칸 · 대각선에 둘이 있으면 안 됩니다");
   const D = n + 4; camera.position.set(0, D * 1.05, D * 0.75); controls.target.set(0, 0, 0.3);
 }
-// 판 위 퀸 가운데 서로 안 잡히는 것은 두고, 나머지로 풀이를 찾는다
-function solve(fixed) {
-  const cols = new Array(n).fill(-1); for (const q of fixed) cols[q.r] = q.c;
-  const ok = (r, c) => { for (let i = 0; i < n; i++) if (cols[i] >= 0 && i !== r && (cols[i] === c || Math.abs(cols[i] - c) === Math.abs(i - r))) return false; return true; };
-  const rec = (r) => { if (r === n) return true; if (cols[r] >= 0) return rec(r + 1); const order = [...Array(n).keys()].sort(() => Math.random() - 0.5); for (const c of order) if (ok(r, c)) { cols[r] = c; if (rec(r + 1)) return true; cols[r] = -1; } return false; };
-  return rec(0) ? cols : null;
+// 모든 풀이를 백트래킹으로 미리 구해 두고(10 × 10 도 724가지), 지금 판과 가장 많이 겹치는 풀이를 고른다
+const SOLS = {};
+function allSols() {
+  if (SOLS[n]) return SOLS[n]; const out = [], cols = [];
+  const rec = (r) => { if (r === n) { out.push([...cols]); return; } for (let c = 0; c < n; c++) { let ok = true; for (let i = 0; i < r; i++) if (cols[i] === c || Math.abs(cols[i] - c) === r - i) { ok = false; break; } if (ok) { cols[r] = c; rec(r + 1); } } };
+  rec(0); return (SOLS[n] = out);
 }
+function best() {
+  const on = Q.filter(onB); let top = -1, pick = [];
+  for (const s of allSols()) { const k = on.filter((q) => s[q.r] === q.c).length; if (k > top) { top = k; pick = [s]; } else if (k === top) pick.push(s); }
+  return { sol: pick[Math.floor(Math.random() * pick.length)], keep: top };
+}
+// 한 번에 퀸 하나: 풀이와 어긋난 퀸은 비어 있는 풀이 칸으로 옮기고, 그다음 판 밖의 퀸을 놓는다
 function hint() {
   const on = Q.filter(onB); if (on.length === n && !on.some((q) => q.bad)) { msg("이미 완성했습니다"); return false; }
-  const bad = on.find((q) => q.bad); if (bad) { place(bad, -1, -1); msg("서로 잡히는 퀸 하나를 판 밖으로 뺐습니다"); return true; }
-  const sol = solve(on); if (!sol) { const q = on[on.length - 1]; place(q, -1, -1); msg("지금 놓인 퀸으로는 풀이가 없어 하나를 뺐습니다"); return true; }
-  const r = sol.findIndex((c, r) => !on.some((q) => q.r === r)); const q = Q.find((x) => !onB(x)); place(q, r, sol[r]); msg(`${r + 1}번째 줄에 놓았습니다`); return true;
+  const { sol, keep } = best();
+  const miss = sol.map((c, r) => [r, c]).filter(([r, c]) => !on.some((q) => q.r === r && q.c === c));
+  const wrong = on.filter((q) => sol[q.r] !== q.c).sort((a, b) => b.bad - a.bad);
+  const q = wrong[0] || Q.find((x) => !onB(x)), [r, c] = miss[0];
+  const from = onB(q) ? `${q.r + 1}번째 줄의 퀸을 ` : "";
+  place(q, r, c); if (!done) msg(`${from}${r + 1}번째 줄 ${c + 1}번째 칸에 놓았습니다 · 그대로 둔 퀸 ${keep}개, 남은 ${miss.length - 1}번`); return true;
+}
+// 섞기: 퀸 절반 이상을 판에 아무렇게나 (서로 잡혀도 된다)
+function scramble() {
+  toastOff();
+  Q.forEach((q) => { q.r = q.c = -1; }); const cells = [...Array(n * n).keys()].sort(() => Math.random() - 0.5);
+  const k = Math.ceil(n / 2) + Math.floor(Math.random() * (n - Math.ceil(n / 2) + 1));
+  for (let i = 0; i < k; i++) { Q[i].r = Math.floor(cells[i] / n); Q[i].c = cells[i] % n; }
+  moves = 0; done = false; queue = 0; show(); if (done) { scramble(); return; } msg("섞었습니다. 서로 잡히는 퀸을 옮겨 풀어 보세요");
 }
 function place(q, r, c) { q.r = r; q.c = c; moves++; show(); }
 function attackLines(q, r, c) {
@@ -66,9 +83,9 @@ export default {
     ui.note("퀸을 <b>끌어</b> 칸에 놓습니다. 끄는 동안 그 퀸이 잡는 길이 빨간 선으로 보이고, 서로 잡히는 퀸은 빨갛게 빛납니다. 판 밖에 놓으면 빠집니다.");
     sPlaced = ui.stat("놓은 퀸"); sClash = ui.stat("서로 잡힘"); sFound = ui.stat("찾은 풀이");
     msg = ui.msg();
-    ui.button("💡 한 개 도와주기", () => { queue = 0; hint(); }, true); ui.button("끝까지 보여 주기", () => { queue = 1; qT = 0.4; });
-    ui.button("모두 빼기", () => { Q.forEach((q) => { q.r = q.c = -1; }); done = false; show(); });
-    ui.note("도와주기는 서로 잡히는 퀸이 있으면 먼저 빼고, 아니면 지금 놓인 퀸을 그대로 둔 채 백트래킹으로 풀이를 찾아 한 개를 놓습니다.");
+    ui.button("💡 다음 한 개", () => { queue = 0; hint(); }, true); ui.button("🤖 스스로 풀기", () => { queue = 1; qT = 0.4; });
+    ui.button("🔀 섞기", scramble); ui.button("모두 빼기", () => { Q.forEach((q) => { q.r = q.c = -1; }); done = false; show(); });
+    ui.note("<b>스스로 풀기</b>는 백트래킹으로 모든 풀이를 구해 두고, 지금 판의 퀸과 <b>가장 많이 겹치는 풀이</b>를 골라 어긋난 퀸만 옮깁니다. 그래서 옮기는 횟수가 가장 적습니다.");
     build();
   },
   enter() { const D = n + 4; camera.position.set(0, D * 1.05, D * 0.75); controls.target.set(0, 0, 0.3); },
@@ -94,5 +111,5 @@ export default {
     const other = Q.find((o) => o !== q && o.r === rc[0] && o.c === rc[1]); if (other) { other.r = q.r; other.c = q.c; }
     place(q, rc[0], rc[1]);
   },
-  test: { get Q() { return Q; }, get done() { return done; }, scr: (i) => toScreen(Q[i].m.position.clone().setY(0.6)), cell: (r, c) => toScreen(W(r, c).setY(0.1)), get found() { return found.size; } },
+  test: { scramble, hint, get queue() { return queue; }, get Q() { return Q; }, get done() { return done; }, scr: (i) => toScreen(Q[i].m.position.clone().setY(0.6)), cell: (r, c) => toScreen(W(r, c).setY(0.1)), get found() { return found.size; } },
 };

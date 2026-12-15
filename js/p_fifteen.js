@@ -1,9 +1,9 @@
 // 15 퍼즐: 빈칸 쪽으로 타일을 밀어 차례대로 놓는다
-import { THREE, std, ui, hit, floorHit, toScreen, labelTex, toast } from "./core.js";
+import { THREE, std, ui, hit, floorHit, toScreen, labelTex, toast, toastOff } from "./core.js";
 
 const T = 1.12;
-let G, n = 4, grid = [], tiles = {}, meshes = [], blank = [0, 0], states = [], blanks = [], idx = new Map(), moves = 0, done = false, broken = false, queue = 0, qT = 0, drag = null, frame = null;
-let sMoves, sPar, msg;
+let G, n = 4, grid = [], tiles = {}, meshes = [], blank = [0, 0], moves = 0, done = false, broken = false, queue = 0, qT = 0, drag = null, frame = null;
+let sMoves, sPar, msg, sPlan;
 const pos = (r, c) => new THREE.Vector3((c - (n - 1) / 2) * T, 0.25, (r - (n - 1) / 2) * T);
 function find(v) { for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (grid[r][c] === v) return [r, c]; }
 // 풀 수 있는지: 뒤바뀐 쌍의 수(+ 짝수 판이면 빈칸의 줄)의 홀짝
@@ -21,9 +21,9 @@ function show() {
 function build() {
   for (const m of meshes) { G.remove(m); m.geometry.dispose(); m.material.forEach?.((x) => { x.map?.dispose(); x.dispose(); }); }
   if (frame) { G.remove(frame); frame.geometry.dispose(); }
-  meshes = []; tiles = {}; grid = [];
+  toastOff(); meshes = []; tiles = {}; grid = [];
   for (let r = 0; r < n; r++) { grid.push([]); for (let c = 0; c < n; c++) grid[r].push((r * n + c + 1) % (n * n)); }
-  blank = [n - 1, n - 1]; moves = 0; states = []; blanks = []; idx = new Map(); remember(); done = false; broken = false; queue = 0;
+  blank = [n - 1, n - 1]; moves = 0; done = false; broken = false; queue = 0;
   frame = new THREE.Mesh(new THREE.BoxGeometry(n * T + 0.5, 0.3, n * T + 0.5), std(0x3a2c1c, { roughness: 0.7 })); frame.position.y = 0.05; frame.receiveShadow = true; G.add(frame);
   const geo = new THREE.BoxGeometry(T * 0.94, 0.4, T * 0.94);
   for (let v = 1; v < n * n; v++) {
@@ -32,21 +32,15 @@ function build() {
     const m = new THREE.Mesh(geo, [side, side, topM, side, side, side]); m.castShadow = m.receiveShadow = true; m.userData.v = v;
     const [r, c] = find(v); m.position.copy(pos(r, c)); G.add(m); meshes.push(m); tiles[v] = m;
   }
-  show(); msg("빈칸 옆 타일을 누르거나 빈칸 쪽으로 끌어 보세요");
-}
-// 지나온 상태를 기억하되, 이미 지나간 상태로 돌아오면 그 사이 고리를 잘라 낸다
-function remember() {
-  const k = grid.flat().join(",");
-  if (idx.has(k)) { const i = idx.get(k); while (states.length > i + 1) { idx.delete(states.pop()); blanks.pop(); } return; }
-  idx.set(k, states.length); states.push(k); blanks.push([...blank]);
+  plan = null; if (sPlan) sPlan("–"); show(); msg("빈칸 옆 타일을 누르거나 빈칸 쪽으로 끌어 보세요");
 }
 // 타일 (r, c) 가 빈칸과 같은 줄이면 그 사이 타일을 모두 민다
-function slide(r, c, record = true) {
+function slide(r, c) {
   const [br, bc] = blank; if (r !== br && c !== bc) return false; if (r === br && c === bc) return false;
   const dr = Math.sign(r - br), dc = Math.sign(c - bc);
   while (blank[0] !== r || blank[1] !== c) {
     const nr = blank[0] + dr, nc = blank[1] + dc; grid[blank[0]][blank[1]] = grid[nr][nc]; grid[nr][nc] = 0;
-    blank = [nr, nc]; moves++; if (record) remember();
+    blank = [nr, nc]; moves++;
   }
   show(); return true;
 }
@@ -56,19 +50,52 @@ function shuffleB() {
     const opts = [[-1, 0], [1, 0], [0, -1], [0, 1]].map(([a, b]) => [blank[0] + a, blank[1] + b]).filter(([a, b]) => a >= 0 && b >= 0 && a < n && b < n && !(prev && a === prev[0] && b === prev[1]));
     const [a, b] = opts[Math.floor(Math.random() * opts.length)]; prev = [...blank]; slide(a, b);
   }
-  moves = 0; done = false; show(); msg("섞었습니다. 1부터 차례대로 맞춰 보세요");
+  moves = 0; done = false; plan = null; show(); msg("섞었습니다. 1부터 차례대로 맞춰 보세요");
 }
-// 지금까지 빈칸이 지나온 길을 거꾸로 되짚으면 풀린다
+// ── 스스로 풀기 ── 사람이 푸는 차례대로: 위의 줄부터 맞추고, 아래 두 줄은 왼쪽 세로 두 칸씩, 마지막 2 × 3 은 한꺼번에.
+// 단계마다 '이번에 맞출 타일들 + 빈칸' 의 자리만 상태로 보고 너비 우선 탐색(BFS)으로 가장 짧은 길을 찾는다. 이미 맞춘 칸은 건드리지 않는다.
+function stages() {
+  const out = [];
+  for (let r = 0; r < n - 2; r++) { const row = [...Array(n).keys()].map((c) => r * n + c), g = []; let i = n; while (i > 0) { const k = i >= 2 ? 2 : 1; g.unshift(row.slice(i - k, i)); i -= k; } out.push(...g); }
+  for (let c = 0; c < n - 3; c++) out.push([(n - 2) * n + c, (n - 1) * n + c]);
+  const last = []; for (let r = n - 2; r < n; r++) for (let c = n - 3; c < n; c++) if (r * n + c !== n * n - 1) last.push(r * n + c); out.push(last);
+  return out;
+}
+function stagePath(g, bl, fixed, grp) {
+  const N = n * n, at = new Map(); g.forEach((v, i) => at.set(v, i));
+  const p0 = grp.map((cell) => at.get(cell + 1)), enc = (b, p) => p.reduce((k, v) => k * N + v, b);
+  if (p0.every((v, j) => v === grp[j])) return [];
+  const prev = new Map([[enc(bl, p0), null]]); let fr = [[bl, p0]];
+  while (fr.length) { const nx = [];
+    for (const [b, p] of fr) { const r = Math.floor(b / n), c = b % n;
+      for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const a = r + dr, d = c + dc; if (a < 0 || d < 0 || a >= n || d >= n) continue; const nb = a * n + d; if (fixed.has(nb)) continue;
+        const q = p.map((v) => (v === nb ? b : v)), k = enc(nb, q); if (prev.has(k)) continue; prev.set(k, [enc(b, p), nb]);
+        if (q.every((v, j) => v === grp[j])) { const path = []; let x = k; while (prev.get(x)) { const [pk, cell] = prev.get(x); path.unshift(cell); x = pk; } return path; }
+        nx.push([nb, q]); } }
+    fr = nx; }
+  return null;
+}
+let plan = null, planKey = "";
+function makePlan() {
+  const g = grid.flat(); let bl = g.indexOf(0); const fixed = new Set(), path = [];
+  for (const grp of stages()) {
+    const ph = stagePath(g, bl, fixed, grp); if (!ph) return null;
+    for (const cell of ph) { g[bl] = g[cell]; g[cell] = 0; bl = cell; } path.push(...ph); grp.forEach((c) => fixed.add(c));
+  }
+  return path;
+}
 function hint() {
-  if (broken) { msg("두 타일을 바꾼 배치는 풀 수 없습니다 — 다시 섞어 보세요"); return false; }
-  if (states.length < 2) { msg("이미 맞춰져 있습니다"); return false; }
-  const [r, c] = blanks[blanks.length - 2], [br, bc] = blank;
-  grid[br][bc] = grid[r][c]; grid[r][c] = 0; blank = [r, c]; moves++; idx.delete(states.pop()); blanks.pop(); show(); return true;
+  if (done) { msg("이미 맞춰져 있습니다"); return false; }
+  if (!solvable()) { queue = 0; msg("홀짝이 맞지 않아 풀 수 없는 배치입니다 — 다시 섞어 보세요"); return false; }
+  if (!plan || planKey !== grid.flat().join()) { plan = makePlan(); if (!plan) { queue = 0; msg("풀이를 찾지 못했습니다"); return false; } }
+  if (!plan.length) return false;
+  const cell = plan.shift(); slide(Math.floor(cell / n), cell % n); planKey = grid.flat().join(); sPlan(`${plan.length}번 더`);
+  return true;
 }
 function breakIt() {
   const cells = []; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (grid[r][c]) cells.push([r, c]);
   const a = find(n * n - 2), b = find(n * n - 1); [grid[a[0]][a[1]], grid[b[0]][b[1]]] = [grid[b[0]][b[1]], grid[a[0]][a[1]]];
-  broken = true; queue = 0; show(); msg(`${n * n - 2} 과 ${n * n - 1} 을 바꿨습니다. 이제 아무리 밀어도 풀리지 않습니다`);
+  broken = true; queue = 0; plan = null; show(); msg(`${n * n - 2} 과 ${n * n - 1} 을 바꿨습니다. 이제 아무리 밀어도 풀리지 않습니다`);
 }
 const tileAt = (e) => { const h = hit(e, meshes); return h ? h.object : null; };
 
@@ -83,9 +110,10 @@ export default {
     ui.button("🔀 섞기", shuffleB, true); ui.button("처음 모양", () => { build(); });
     sMoves = ui.stat("민 횟수"); sPar = ui.stat("홀짝 검사");
     msg = ui.msg();
-    ui.button("💡 한 칸 도와주기", () => { queue = 0; hint(); }); ui.button("끝까지 보여 주기", () => { queue = 1; qT = 0.3; });
+    ui.button("💡 다음 한 칸", () => { queue = 0; hint(); }); ui.button("🤖 스스로 풀기", () => { queue = 1; qT = 0.3; });
+    sPlan = ui.stat("남은 풀이");
     ui.button("🙃 두 타일 바꾸기", breakIt);
-    ui.note("'두 타일 바꾸기'를 누르면 풀 수 없는 판이 됩니다. 홀짝 검사가 어떻게 바뀌는지 보세요. 도와주기는 빈칸이 지나온 길에서 맴돈 부분을 잘라 내고 거꾸로 되짚습니다.");
+    ui.note("'두 타일 바꾸기'를 누르면 풀 수 없는 판이 됩니다. 홀짝 검사가 어떻게 바뀌는지 보세요. <b>스스로 풀기</b>는 사람이 푸는 차례대로 윗줄부터 맞추고, 아래 두 줄은 왼쪽부터 세로 두 칸씩, 마지막 2 × 3 은 한꺼번에 맞춥니다. 단계마다 너비 우선 탐색으로 가장 짧은 길을 찾습니다.");
     shuffleB();
   },
   frame(dt) {
@@ -108,5 +136,5 @@ export default {
     const K = e.key; const [br, bc] = blank, m = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, 1], ArrowRight: [0, -1] }[K];
     if (!m) return false; const r = br + m[0], c = bc + m[1]; if (r >= 0 && c >= 0 && r < n && c < n) slide(r, c); return true;
   },
-  test: { get grid() { return grid; }, get done() { return done; }, scr: (v) => toScreen(tiles[v].position.clone().setY(0.45)), get blank() { return blank; } },
+  test: { shuffleB, get queue() { return queue; }, get plan() { return plan; }, get grid() { return grid; }, get done() { return done; }, scr: (v) => toScreen(tiles[v].position.clone().setY(0.45)), get blank() { return blank; } },
 };

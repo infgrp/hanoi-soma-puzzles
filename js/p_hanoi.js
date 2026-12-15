@@ -1,9 +1,9 @@
 // 하노이 탑: 맨 위 원판을 끌어 다른 기둥에 놓는다
-import { THREE, std, textSprite, ui, hit, planeHit, toScreen, GOLD, toast } from "./core.js";
+import { THREE, std, textSprite, ui, hit, planeHit, toScreen, GOLD, toast, toastOff } from "./core.js";
 
 const PX = [-3.7, 0, 3.7], DH = 0.36, TOP = 4.6, BASE = 0.3;
 let G, N = 4, pegs = [[], [], []], discs = [], moves = 0, queue = [], anim = null, speed = 1, pegHits = [], dragS = null, sel = -1;
-let sMoves, sMin, msg;
+let sMoves, sMin, msg, MIN = 15;
 const discY = (k) => BASE + DH * (k + 0.5);
 const top = (p) => pegs[p][pegs[p].length - 1];
 const pegOf = (d) => pegs.findIndex((p) => p.includes(d));
@@ -13,16 +13,16 @@ const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 
 function reset() {
   for (const d of discs) { G.remove(d); d.geometry.dispose(); d.material.dispose(); }
-  discs = []; pegs = [[], [], []]; moves = 0; queue = []; anim = null; sel = -1;
+  toastOff(); discs = []; pegs = [[], [], []]; moves = 0; queue = []; anim = null; sel = -1;
   for (let i = 0; i < N; i++) {
     const r = 0.5 + 1.05 * (N > 1 ? i / (N - 1) : 0) * Math.min(1, N / 5 + 0.2);
     const d = new THREE.Mesh(new THREE.CylinderGeometry(r, r, DH * 0.92, 40), std(new THREE.Color().setHSL(0.08 + 0.58 * (i / Math.max(1, N - 1)), 0.72, 0.6), { roughness: 0.35 }));
     d.castShadow = d.receiveShadow = true; G.add(d); discs.push(d);
   }
   for (let i = N - 1; i >= 0; i--) { pegs[0].push(i); discs[i].position.set(PX[0], discY(N - 1 - i), 0); }
-  show(); msg("맨 위 원판을 끌어 다른 기둥에 놓으세요 (기둥을 눌러 집고 놓아도 됩니다)");
+  MIN = 2 ** N - 1; show(); msg("맨 위 원판을 끌어 다른 기둥에 놓으세요 (기둥을 눌러 집고 놓아도 됩니다)");
 }
-function show() { sMoves(`${moves}번`); sMin(`2^${N} − 1 = ${2 ** N - 1}번`); }
+function show() { sMoves(`${moves}번`); sMin(MIN === 2 ** N - 1 ? `2^${N} − 1 = ${MIN}번` : `이 배치에서 ${MIN}번`); }
 function startMove(a, b, from, k = 1) {
   const d = pegs[a].pop(), m = discs[d], y = discY(pegs[b].length); pegs[b].push(d); moves++; show();
   const pts = [m.position.clone()]; if (!from) pts.push(new THREE.Vector3(PX[a], TOP, 0));
@@ -37,11 +37,28 @@ function clickPeg(i) {
   if (!legal(sel, i)) { msg("큰 원판은 작은 원판 위에 놓을 수 없습니다"); return; }
   const a = sel; sel = -1; startMove(a, i, true); msg(`${"ABC"[a]} → ${"ABC"[i]}`);
 }
-function solve() {
-  if (anim) return; if (sel >= 0) { discs[top(sel)].position.y = discY(pegs[sel].length - 1); sel = -1; }
+// 어떤 배치에서든: 가장 큰 원판부터, 제자리가 아니면 그 위를 다른 기둥으로 치우고 옮긴다 (가장 적은 횟수)
+function plan() {
+  if (sel >= 0) { discs[top(sel)].position.y = discY(pegs[sel].length - 1); sel = -1; }
   const pos = []; pegs.forEach((p, i) => p.forEach((d) => { pos[d] = i; })); const out = [];
   const mv = (n, t) => { if (n < 0) return; if (pos[n] === t) { mv(n - 1, t); return; } const o = 3 - pos[n] - t; mv(n - 1, o); out.push([pos[n], t]); pos[n] = t; mv(n - 1, t); };
-  mv(N - 1, 2); queue = out; msg(out.length ? `지금 자리에서 ${out.length}번 더 옮기면 끝납니다` : "이미 다 옮겼습니다");
+  mv(N - 1, 2); return out;
+}
+function solve() {
+  if (anim || queue.length) return; const out = plan(); queue = out;
+  msg(out.length ? `지금 자리에서 ${out.length}번 더 옮기면 끝납니다 — 스스로 풉니다` : "이미 다 옮겼습니다");
+}
+function next() {
+  if (anim || queue.length) return; const out = plan();
+  if (!out.length) { msg("이미 다 옮겼습니다"); return; }
+  queue = [out[0]]; msg(`${"ABC"[out[0][0]]} → ${"ABC"[out[0][1]]} · 남은 횟수 ${out.length - 1}번`);
+}
+// 섞기: 원판마다 기둥을 아무렇게나 고르고, 기둥 안에서는 큰 것부터 쌓는다 (규칙에 맞는 배치)
+function scramble() {
+  reset(); let ok = false;
+  while (!ok) { pegs = [[], [], []]; for (let i = N - 1; i >= 0; i--) pegs[Math.floor(Math.random() * 3)].push(i); ok = pegs[2].length < N && plan().length >= Math.ceil((2 ** N - 1) / 3); }
+  pegs.forEach((p, k) => p.forEach((d, j) => discs[d].position.set(PX[k], discY(j), 0)));
+  moves = 0; MIN = plan().length; show(); msg(`섞었습니다. 모두 C 기둥으로 옮겨 보세요 (가장 적게는 ${MIN}번)`);
 }
 function pegGlow(a = -1, b = -1) { pegHits.forEach((h, i) => { const on = i === b && b !== a; h.material.color.setHex(on && legal(a, b) ? GOLD : 0xff5a5a); h.material.opacity = on ? 0.07 : 0; }); }
 const discAt = (e) => { const h = hit(e, discs); return h ? discs.indexOf(h.object) : -1; };
@@ -61,10 +78,12 @@ export default {
     });
     ui.slider("원판 수", 1, 8, 1, N, (v) => v + "개", (v) => { N = v; reset(); });
     ui.slider("옮기는 빠르기", 0.3, 6, 0.1, speed, (v) => v.toFixed(1) + "배", (v) => { speed = v; });
-    ui.button("▶ 풀이 보기", solve, true); ui.button("처음부터", reset);
+    ui.button("💡 다음 한 수", next, true); ui.button("🤖 스스로 풀기", solve);
+    ui.button("🔀 섞기", scramble); ui.button("처음부터", reset);
     sMoves = ui.stat("옮긴 횟수"); sMin = ui.stat("가장 적은 횟수");
     msg = ui.msg();
     ui.note("원판을 <b>끌어서</b> 옮깁니다. 놓을 수 있는 기둥은 금색, 놓을 수 없는 기둥은 빨간색으로 비칩니다.");
+    ui.note("<b>섞기</b>는 원판을 세 기둥에 규칙에 맞게 아무렇게나 흩어 놓습니다. <b>스스로 풀기</b>는 가장 큰 원판부터 보며, 제자리가 아니면 그 위 원판들을 남은 기둥으로 치운 뒤 옮깁니다 — 어떤 배치에서든 가장 적은 횟수입니다.");
     ui.note("규칙은 둘뿐입니다. 한 번에 원판 하나만 옮기고, 큰 원판을 작은 원판 위에 놓지 않습니다. 원판이 하나 늘 때마다 가장 적은 횟수는 <b>두 배보다 1 많아집니다</b>.");
     reset();
   },
@@ -76,7 +95,7 @@ export default {
       const p = anim.pts[anim.seg], q = anim.pts[anim.seg + 1], L = p.distanceTo(q) || 1e-6, step = Math.min(left, (1 - anim.u) * L);
       anim.u += step / L; left -= step; anim.m.position.lerpVectors(p, q, anim.u);
       if (anim.u >= 0.9999) { anim.seg++; anim.u = 0; if (anim.seg >= anim.pts.length - 1) { anim.m.position.copy(q); anim = null;
-        if (pegs[2].length === N && !queue.length) { const best = moves === 2 ** N - 1; msg(best ? `완성! 가장 적은 횟수 ${moves}번으로 옮겼습니다` : `완성! ${moves}번 걸렸습니다 (가장 적게는 ${2 ** N - 1}번)`); toast(best ? "🎉 완성! 가장 적은 횟수" : "🎉 완성!"); } } }
+        if (pegs[2].length === N && !queue.length) { const best = moves === MIN; msg(best ? `완성! 가장 적은 횟수 ${moves}번으로 옮겼습니다` : `완성! ${moves}번 걸렸습니다 (가장 적게는 ${MIN}번)`); toast(best ? "🎉 완성! 가장 적은 횟수" : "🎉 완성!"); } } }
     }
   },
   hover(e) { if (anim || queue.length) return ""; const d = discAt(e); return d >= 0 && d === top(pegOf(d)) ? "grab" : ""; },
@@ -103,5 +122,5 @@ export default {
     back(s.a, m);
   },
   click(e) { const h = hit(e, pegHits); if (h) clickPeg(h.object.userData.peg); },
-  test: { get pegs() { return pegs; }, get moves() { return moves; }, get busy() { return !!anim || queue.length > 0; }, disc: (i) => toScreen(discs[i].getWorldPosition(new THREE.Vector3())), peg: (i) => toScreen(new THREE.Vector3(PX[i], 1.2, 0)) },
+  test: { scramble, next, solve, get pegs() { return pegs; }, get moves() { return moves; }, get busy() { return !!anim || queue.length > 0; }, disc: (i) => toScreen(discs[i].getWorldPosition(new THREE.Vector3())), peg: (i) => toScreen(new THREE.Vector3(PX[i], 1.2, 0)) },
 };
