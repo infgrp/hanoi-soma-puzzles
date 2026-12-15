@@ -175,7 +175,7 @@ function resetH() {
     d.castShadow = d.receiveShadow = true; hanoi.add(d); discs.push(d);
   }
   for (let i = N - 1; i >= 0; i--) { pegs[0].push(i); discs[i].position.set(PX[0], discY(N - 1 - i), 0); }
-  showH(); sMsg("기둥을 눌러 맨 위 원판을 집고, 다른 기둥을 눌러 내려놓으세요");
+  showH(); sMsg("맨 위 원판을 끌어 다른 기둥에 놓으세요 (기둥을 눌러 집고 놓아도 됩니다)");
 }
 function showH() { sMoves(`${moves}번`); sMin(`2^${N} − 1 = ${2 ** N - 1}번`); }
 const top = (p) => pegs[p][pegs[p].length - 1];
@@ -202,7 +202,7 @@ onFrame((dt) => {
   if (mode !== "hanoi") return;
   if (!anim && queue.length) { const [a, b] = queue.shift(); startMove(a, b, false); }
   if (!anim) return;
-  let left = dt * 9 * speed;
+  let left = dt * 9 * speed * (anim.k || 1);
   while (anim && left > 0) {
     const p = anim.pts[anim.seg], q = anim.pts[anim.seg + 1], L = p.distanceTo(q) || 1e-6, step = Math.min(left, (1 - anim.u) * L);
     anim.u += step / L; left -= step; anim.m.position.lerpVectors(p, q, anim.u);
@@ -420,6 +420,7 @@ const secH = sec(() => {
   ui.button("▶ 풀이 보기", solveH, true); ui.button("처음부터", resetH);
   sMoves = ui.stat("옮긴 횟수"); sMin = ui.stat("가장 적은 횟수");
   msgEl = ui.note("");
+  ui.note("원판을 <b>끌어서</b> 옮깁니다. 놓을 수 있는 기둥은 금색, 놓을 수 없는 기둥은 빨간색으로 비칩니다.");
   ui.note("규칙은 둘뿐입니다. 한 번에 원판 하나만 옮기고, 큰 원판을 작은 원판 위에 놓지 않습니다. 원판이 하나 늘 때마다 가장 적은 횟수는 <b>두 배보다 1 많아집니다</b>.");
 });
 const secS = sec(() => {
@@ -462,7 +463,41 @@ canvas.addEventListener("pointerup", (e) => {
   const h = ray.intersectObjects(pegHits)[0]; if (h) clickPeg(h.object.userData.peg);
 });
 const scrOf = (v) => { v.project(camera); const r = canvas.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; };
-window.__lab = { scr: (i) => scrOf(bParts[i].g.children[0].getWorldPosition(new THREE.Vector3())), scrW: (x, y, z) => scrOf(new THREE.Vector3(x, y, z)), clickPeg, solveH, setMode, bParts, bHint, bRotate, bShift, bReset, cellsOf, get bDone() { return bDone; } };
+
+// ───────── 하노이 탑: 원판 끌어 옮기기 ─────────
+// 누른 원판이 기둥의 맨 위면 끌 수 있다. 7픽셀 넘게 움직여야 끌기로 보고, 그보다 짧으면 기둥 누르기로 처리한다.
+let hDrag = null; const hPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hHit = new THREE.Vector3();
+const pegOf = (d) => pegs.findIndex((p) => p.includes(d));
+const nearPeg = (x) => { let b = -1, bd = 1.85; PX.forEach((px, i) => { const dd = Math.abs(x - px); if (dd < bd) { bd = dd; b = i; } }); return b; };
+const legal = (a, b) => b >= 0 && b !== a && (!pegs[b].length || top(b) > top(a));
+function pegGlow(a = -1, b = -1) { pegHits.forEach((h, i) => { const on = i === b && b !== a; h.material.color.setHex(on && legal(a, b) ? GOLD : 0xff5a5a); h.material.opacity = on ? 0.07 : 0; }); }
+const hitDisc = (e) => { setRay(e); const h = ray.intersectObjects(discs)[0]; return h ? discs.indexOf(h.object) : -1; };
+canvas.addEventListener("pointerdown", (e) => {
+  if (mode !== "hanoi" || e.button !== 0 || anim || queue.length) return;
+  const d = hitDisc(e); if (d < 0) return; const a = pegOf(d);
+  if (d !== top(a)) { sMsg("맨 위 원판만 옮길 수 있습니다"); return; }
+  controls.enabled = false; hDrag = { d, a, x: e.clientX, y: e.clientY, on: false, id: e.pointerId };
+}, { capture: true });
+canvas.addEventListener("pointermove", (e) => {
+  if (mode !== "hanoi") return;
+  if (!hDrag) { if (!anim && !queue.length) { const d = hitDisc(e); canvas.style.cursor = d >= 0 && d === top(pegOf(d)) ? "grab" : ""; } return; }
+  if (!hDrag.on) { if (Math.hypot(e.clientX - hDrag.x, e.clientY - hDrag.y) < 7) return;
+    hDrag.on = true; try { canvas.setPointerCapture(hDrag.id); } catch (x) {} canvas.style.cursor = "grabbing";
+    if (sel >= 0 && sel !== hDrag.a) discs[top(sel)].position.y = discY(pegs[sel].length - 1); sel = -1; }
+  setRay(e); if (!ray.ray.intersectPlane(hPlane, hHit)) return;
+  const m = discs[hDrag.d]; m.position.set(Math.max(-6, Math.min(6, hHit.x)), Math.max(BASE + DH, Math.min(TOP + 1.6, hHit.y)), 0);
+  pegGlow(hDrag.a, nearPeg(m.position.x));
+});
+function hDrop() {
+  const { d, a, on } = hDrag; hDrag = null; controls.enabled = true; canvas.style.cursor = ""; pegGlow(); if (!on) return;
+  const m = discs[d], b = nearPeg(m.position.x);
+  if (legal(a, b)) { startMove(a, b, true); anim.k = 2.2; sMsg(`${"ABC"[a]} → ${"ABC"[b]}`); return; }
+  if (b >= 0 && b !== a) sMsg("큰 원판은 작은 원판 위에 놓을 수 없습니다");
+  anim = { m, pts: [m.position.clone(), new THREE.Vector3(PX[a], TOP, 0), new THREE.Vector3(PX[a], discY(pegs[a].length - 1), 0)], seg: 0, u: 0, k: 2.2 };
+}
+canvas.addEventListener("pointerup", (e) => { if (hDrag) { const on = hDrag.on; hDrop(); if (on) dn = null; } }, { capture: true });
+canvas.addEventListener("pointercancel", () => { if (hDrag) hDrop(); });
+window.__lab = { hScr: (i) => scrOf(discs[i].getWorldPosition(new THREE.Vector3())), pegScr: (i) => scrOf(new THREE.Vector3(PX[i], 1.2, 0)), get pegs() { return pegs; }, get moves() { return moves; }, scr: (i) => scrOf(bParts[i].g.children[0].getWorldPosition(new THREE.Vector3())), scrW: (x, y, z) => scrOf(new THREE.Vector3(x, y, z)), clickPeg, solveH, setMode, bParts, bHint, bRotate, bShift, bReset, cellsOf, get bDone() { return bDone; } };
 resetH(); newSolution(); bReset(); setMode("build");
 
 refit();
