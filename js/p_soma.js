@@ -57,7 +57,8 @@ const occOf = (skip) => { const o = new Set(); for (const q of parts) if (q !== 
 const fits = (cells, occ) => cells.every((c) => c[1] >= 0 && Math.abs(c[0] - 1) <= 9 && Math.abs(c[2] - 1) <= 9 && !occ.has(key(c)));
 // (x, z) 에서 들어갈 수 있는 가장 낮은 자리 — 조각은 늘 바닥이나 다른 조각 위에 내려앉는다
 function lowest(p, rot, x, z, occ = occOf(p)) { for (let y = -3; y <= 12; y++) { const off = [x, y, z]; if (fits(cellsOf(p, rot, off), occ)) return off; } return null; }
-function pose(p, rot, off) { const ch = !p.rot.equals(rot) || key(p.off) !== key(off); p.rot = rot.clone(); p.off = off; if (ch) moves++; check(); }
+// auto 가 아니면(사람이 움직이면) 찾아 둔 풀이는 버린다
+function pose(p, rot, off, auto = false) { const ch = !p.rot.equals(rot) || key(p.off) !== key(off); p.rot = rot.clone(); p.off = off; if (ch) moves++; if (ch && !auto) { plan = null; showPlan(); } check(); }
 function check() {
   let n = 0; for (const p of parts) for (const c of cellsOf(p)) if (inBox(c)) n++;
   sFill(`${n} / 27칸`); sMoves(`${moves}번`); sSel(sel ? `${PIECES[sel.pi].n} 조각` : "없음");
@@ -65,7 +66,7 @@ function check() {
   if (n < 27) done = false;
 }
 function reset() {
-  sel = null; moves = 0; done = false; queue = 0;
+  sel = null; moves = 0; done = false; queue = 0; plan = null; showPlan();
   for (const p of parts) p.off = [100 + p.pi * 10, 0, 100];
   parts.forEach((p, k) => { const [x, z] = HOME[k], rot = QR[(k * 5) % 24].clone(); p.rot = rot; p.off = lowest(p, rot, x + 1, z + 1) || p.off; });
   check(); msg("조각을 끌어 가운데 금색 칸으로 옮겨 보세요");
@@ -88,20 +89,63 @@ function shift(dx, dy, dz, p = sel) {
   if (dy) { const off = [p.off[0], p.off[1] + dy, p.off[2]]; if (fits(cellsOf(p, p.rot, off), occ)) pose(p, p.rot, off); else reject(p, dy > 0 ? "더 올릴 수 없습니다" : "아래가 막혀 있습니다"); return; }
   const off = lowest(p, p.rot, p.off[0] + dx, p.off[2] + dz, occ); if (off) pose(p, p.rot, off); else reject(p, "그쪽은 막혀 있습니다");
 }
-// 정육면체 안에 다 들어간 조각은 그대로 두고 나머지로 풀이를 찾아 한 조각을 끼워 준다
-function hint() {
-  let mask = 0, used = 0;
-  for (const p of parts) { const cs = cellsOf(p); if (cs.every(inBox)) { used |= 1 << p.pi; for (const c of cs) mask |= 1 << (c[0] + 3 * c[1] + 9 * c[2]); } }
-  if (mask === (1 << 27) - 1) { msg("이미 완성했습니다"); return false; }
-  const sol = solveSoma(mask, used);
-  if (!sol) { queue = 0; msg("지금 끼운 조각들로는 완성할 수 없습니다. 조각 하나를 빼서 다시 해 보세요"); return false; }
-  const low = ~mask & (mask + 1), pi = [0, 1, 2, 3, 4, 5, 6].find((i) => !(used & (1 << i)) && sol[i].mask & low), p = parts[pi], tg = sol[pi].cells;
+// ── 스스로 풀기 ──
+// 정육면체 안에 다 들어간 조각 가운데 '그대로 두어도 풀이가 있는' 가장 많은 묶음을 찾는다.
+// 나머지는 빼내고, 풀이대로 아래층부터 한 조각씩 끼운다.
+let plan = null, planAt = 0, planEl, sPlan;
+const bitsOf = (cells) => cells.reduce((m, c) => m | (1 << (c[0] + 3 * c[1] + 9 * c[2])), 0);
+const pop = (m) => { let n = 0; for (; m; m &= m - 1) n++; return n; };
+function goHome(o) { const [x, z] = HOME[o.pi]; o.off = [100, 50, 100 + o.pi]; o.off = lowest(o, o.rot, x + 1, z + 1) || o.off; }
+function makePlan() {
+  const inbox = parts.filter((p) => cellsOf(p).every(inBox)), subs = [...Array(1 << inbox.length).keys()].sort((a, b) => pop(b) - pop(a));
+  for (const m of subs) {
+    const keep = inbox.filter((_, i) => (m >> i) & 1); let mask = 0, used = 0;
+    for (const p of keep) { used |= 1 << p.pi; mask |= bitsOf(cellsOf(p)); }
+    const sol = solveSoma(mask, used); if (!sol) continue;
+    const acts = inbox.filter((p) => !keep.includes(p)).map((p) => ({ t: "out", p }));
+    const low = (pi) => Math.min(...sol[pi].cells.map((c) => c[1] * 9 + c[2] * 3 + c[0]));
+    for (const p of parts.filter((p) => !((used >> p.pi) & 1)).sort((a, b) => low(a.pi) - low(b.pi))) acts.push({ t: "in", p, cells: sol[p.pi].cells });
+    return { acts, kept: keep.length };
+  }
+  return null;
+}
+function place(p, tg) {
   const tkey = new Set(tg.map(key)), tmin = [0, 1, 2].map((k) => Math.min(...tg.map((c) => c[k])));
   for (const q of QR) { const rc = cellsOf(p, q, [0, 0, 0]), rmin = [0, 1, 2].map((k) => Math.min(...rc.map((c) => c[k]))), off = tmin.map((v, k) => v - rmin[k]);
     if (!cellsOf(p, q, off).every((c) => tkey.has(key(c)))) continue;
-    parts.forEach((o, k) => { if (o !== p && cellsOf(o).some((c) => tkey.has(key(c)))) { const [x, z] = HOME[k]; o.off = [100, 50, 100]; o.off = lowest(o, o.rot, x + 1, z + 1) || o.off; } });
-    pose(p, q, off); sel = p; check(); if (!done) msg(`${PIECES[pi].n} 조각을 끼웠습니다`); return true; }
+    // 그 자리에 걸쳐 있는 조각은 비켜 놓는다
+    for (const o of parts) if (o !== p && cellsOf(o).some((c) => tkey.has(key(c)))) goHome(o);
+    pose(p, q, off, true); return true; }
   return false;
+}
+function showPlan() {
+  if (!planEl) return;
+  if (!plan) { planEl.innerHTML = ""; sPlan("–"); return; }
+  const outs = plan.acts.filter((a) => a.t === "out").length;
+  sPlan(`${outs ? `${outs}개 빼고 ` : ""}${plan.acts.length - outs}개 끼우기`);
+  planEl.innerHTML = "풀이: " + plan.acts.map((a, i) => `<span style="${i < planAt ? "opacity:.35" : i === planAt ? "color:#ffd98a;font-weight:700" : ""}">${a.t === "out" ? "빼기 " : ""}${PIECES[a.p.pi].n}</span>`).join(" → ");
+}
+function hint() {
+  if (done) { msg("이미 완성했습니다"); return false; }
+  if (!plan || planAt >= plan.acts.length) {
+    plan = makePlan(); planAt = 0;
+    if (!plan) { queue = 0; msg("풀이를 찾지 못했습니다"); showPlan(); return false; }
+  }
+  const a = plan.acts[planAt++];
+  if (a.t === "out") { goHome(a.p); moves++; check(); msg(`${PIECES[a.p.pi].n} 조각은 이 자리로는 풀이가 없어 빼냈습니다`); }
+  else { place(a.p, a.cells); sel = a.p; check(); if (!done) msg(`${PIECES[a.p.pi].n} 조각을 끼웠습니다`); }
+  showPlan(); return true;
+}
+// 섞기: 모두 아무렇게나 돌리고, 몇 개는 정육면체 자리에 아무렇게나 떨어뜨린다
+function scramble() {
+  reset();
+  const order = shuffle([...parts]), k = 2 + Math.floor(Math.random() * 3);
+  order.forEach((p, i) => {
+    const rot = QR[Math.floor(Math.random() * 24)].clone();
+    if (i < k) { for (let t = 0; t < 20; t++) { const off = lowest(p, rot, Math.floor(Math.random() * 3), Math.floor(Math.random() * 3)); if (off && off[1] <= 2) { p.rot = rot; p.off = off; break; } } }
+    else { p.rot = rot; const [x, z] = HOME[p.pi]; p.off = [100, 50, 100 + p.pi]; p.off = lowest(p, rot, x + 1, z + 1) || p.off; }
+  });
+  moves = 0; check(); msg("섞었습니다. 직접 맞추거나 스스로 풀기를 눌러 보세요");
 }
 const partAt = (e) => { const h = hit(e, meshes); return h ? { p: h.object.userData.part, pt: h.point } : null; };
 
@@ -128,10 +172,11 @@ export default {
     ui.button("▲ 한 칸 올리기", () => shift(0, 1, 0)); ui.button("▼ 한 칸 내리기", () => shift(0, -1, 0));
     sSel = ui.stat("고른 조각"); sFill = ui.stat("채운 칸"); sMoves = ui.stat("움직인 횟수");
     msg = ui.msg();
-    ui.button("💡 한 조각 도와주기", () => { queue = 0; hint(); }); ui.button("끝까지 보여 주기", () => { queue = 1; qT = 0.6; });
-    ui.button("모두 꺼내기", reset);
+    ui.button("💡 다음 한 조각", () => { queue = 0; hint(); }, true); ui.button("🤖 스스로 풀기", () => { queue = 1; qT = 0.6; });
+    sPlan = ui.stat("풀이"); planEl = ui.note("");
+    ui.button("🔀 섞기", scramble); ui.button("모두 꺼내기", reset);
     ui.note("키보드: 방향키로 한 칸씩 옮기기 · Shift+↑↓ 올리기·내리기 · R F G 돌리기 · Esc 고르기 취소. 빈 곳을 끌면 화면이 돌아갑니다.");
-    ui.note("도와주기는 지금 정육면체 안에 다 들어간 조각을 그대로 두고 나머지로 풀이를 찾습니다. 이미 끼운 조각으로 풀이가 없으면 알려 줍니다.");
+    ui.note("<b>스스로 풀기</b>는 어떤 상태에서든 시작합니다. 정육면체 안에 들어간 조각 가운데 그대로 두어도 풀이가 있는 가장 많은 묶음을 남기고, 걸리는 조각은 빼낸 뒤, 남은 칸을 <b>백트래킹</b>으로 채워 아래층부터 끼웁니다. 중간에 직접 움직이면 풀이를 다시 찾습니다.");
     reset();
   },
   frame(dt) {
@@ -170,5 +215,5 @@ export default {
     else if (K === "escape") { sel = null; check(); } else return false;
     return true;
   },
-  test: { get parts() { return parts; }, hint, get done() { return done; }, scr: (i) => toScreen(parts[i].g.children[0].getWorldPosition(new THREE.Vector3())) },
+  test: { get parts() { return parts; }, hint, scramble, get plan() { return plan; }, get queue() { return queue; }, get done() { return done; }, scr: (i) => toScreen(parts[i].g.children[0].getWorldPosition(new THREE.Vector3())) },
 };
