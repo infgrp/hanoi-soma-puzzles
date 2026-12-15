@@ -150,7 +150,7 @@ function loop() {
 // ───────── 체험관 ─────────
 addFloor(0, 50);
 const hanoi = new THREE.Group(), soma = new THREE.Group(); scene.add(hanoi, soma);
-let mode = "hanoi";
+let mode = "build";
 const sec = (fn) => { const a = panel.children.length; fn(); return [...panel.children].slice(a); };
 
 // ───────── 하노이 탑 ─────────
@@ -463,7 +463,7 @@ canvas.addEventListener("pointerup", (e) => {
 });
 const scrOf = (v) => { v.project(camera); const r = canvas.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; };
 window.__lab = { scr: (i) => scrOf(bParts[i].g.children[0].getWorldPosition(new THREE.Vector3())), scrW: (x, y, z) => scrOf(new THREE.Vector3(x, y, z)), clickPeg, solveH, setMode, bParts, bHint, bRotate, bShift, bReset, cellsOf, get bDone() { return bDone; } };
-resetH(); newSolution(); bReset(); setMode("hanoi");
+resetH(); newSolution(); bReset(); setMode("build");
 
 refit();
 loop();
