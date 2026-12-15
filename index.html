@@ -237,14 +237,14 @@ const PLACE = PIECES.map((pc) => {
   return out;
 });
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-function solveSoma() {
+function solveSoma(m0 = 0, u0 = 0) {
   const res = new Array(7), order = shuffle([0, 1, 2, 3, 4, 5, 6]), lists = PLACE.map((l) => shuffle([...l]));
   const rec = (mask, used) => {
     if (mask === (1 << 27) - 1) return true; const low = ~mask & (mask + 1);
     for (const p of order) { if (used & (1 << p)) continue; for (const pl of lists[p]) if (pl.low === low && !(pl.mask & mask)) { res[p] = pl; if (rec(mask | pl.mask, used | (1 << p))) return true; } }
     return false;
   };
-  return rec(0, 0) ? res : null;
+  return rec(m0, u0) ? res : null;
 }
 let parts = [], placed = 7, spread = 0, playS = false, playT = 0, nSol = 0;
 const SC = new THREE.Vector3(0, 2.1, 0), cellPos = (c) => new THREE.Vector3(c[0] - 1, c[1] - 1, c[2] - 1).add(SC);
@@ -272,9 +272,145 @@ onFrame((dt) => {
   });
 });
 
+
+// ───────── 소마 큐브 직접 조립 ─────────
+// 격자 칸 (i, j, k): j 가 높이. 목표 정육면체는 0 ≤ i, j, k ≤ 2 이고 바닥 가운데에 놓인다.
+const build = new THREE.Group(); scene.add(build);
+const G2W = (c) => new THREE.Vector3(c[0] - 1, c[1] + 0.5, c[2] - 1);
+const key = (c) => c[0] + "," + c[1] + "," + c[2];
+const inBox = (c) => c[0] >= 0 && c[0] < 3 && c[1] >= 0 && c[1] < 3 && c[2] >= 0 && c[2] < 3;
+const QR = [];
+{ const seen = new Set(), st = [new THREE.Quaternion()], ax = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+  while (st.length) { const q = st.pop(), m = new THREE.Matrix4().makeRotationFromQuaternion(q).elements.map((v) => Math.round(v) + 0).join(); if (seen.has(m)) continue; seen.add(m); QR.push(q);
+    for (const a of ax) st.push(new THREE.Quaternion().setFromAxisAngle(a, Math.PI / 2).multiply(q).normalize()); } }
+const rotC = (c, q) => { const v = new THREE.Vector3(c[0], c[1], c[2]).applyQuaternion(q); return [Math.round(v.x) + 0, Math.round(v.y) + 0, Math.round(v.z) + 0]; };
+{ // 목표 자리: 3×3×3 테두리와 바닥 칸
+  const fr = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(3, 3, 3)), new THREE.LineBasicMaterial({ color: GOLD, transparent: true, opacity: 0.45 })); fr.position.set(0, 1.5, 0); build.add(fr);
+  const pad = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.1, depthWrite: false })); pad.rotation.x = -Math.PI / 2; pad.position.y = 0.004; build.add(pad);
+  const gh = new THREE.GridHelper(3, 3, GOLD, GOLD); gh.material.transparent = true; gh.material.opacity = 0.5; gh.position.y = 0.006; build.add(gh);
+}
+const HOME = [[-4, -3], [0, -5], [4, -3], [5, 1], [3, 5], [-1, 5], [-5, 2]];
+const edgeG = new THREE.EdgesGeometry(boxG), edgeM = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28 });
+const bParts = PIECES.map((pc, pi) => {
+  const cen = [0, 1, 2].map((k) => pc.cells.reduce((s, c) => s + c[k], 0) / pc.cells.length);
+  const pv = pc.cells.reduce((b, c) => (Math.hypot(c[0] - cen[0], c[1] - cen[1], c[2] - cen[2]) < Math.hypot(b[0] - cen[0], b[1] - cen[1], b[2] - cen[2]) ? c : b));
+  const base = pc.cells.map((c) => [c[0] - pv[0], c[1] - pv[1], c[2] - pv[2]]);
+  const g = new THREE.Group(), mat = std(pc.c, { roughness: 0.38 }), p = { pi, base, rot: new THREE.Quaternion(), off: [0, 0, 0], g, mat, shake: 0 };
+  for (const c of base) { const m = new THREE.Mesh(boxG, mat); m.position.set(...c); m.castShadow = m.receiveShadow = true; m.userData.part = p; g.add(m); const e = new THREE.LineSegments(edgeG, edgeM); e.position.set(...c); g.add(e); }
+  p.lb = textSprite(pc.n, "#ffffff", 0.5); build.add(p.lb); build.add(g); return p;
+});
+const bMeshes = bParts.flatMap((p) => p.g.children.filter((m) => m.isMesh));
+const cellsOf = (p, rot = p.rot, off = p.off) => p.base.map((c) => { const r = rotC(c, rot); return [r[0] + off[0], r[1] + off[1], r[2] + off[2]]; });
+const occOf = (skip) => { const o = new Set(); for (const q of bParts) if (q !== skip) for (const c of cellsOf(q)) o.add(key(c)); return o; };
+const fits = (cells, occ) => cells.every((c) => c[1] >= 0 && Math.abs(c[0] - 1) <= 9 && Math.abs(c[2] - 1) <= 9 && !occ.has(key(c)));
+// (x, z) 에서 들어갈 수 있는 가장 낮은 자리 — 조각은 늘 바닥이나 다른 조각 위에 내려앉는다
+function lowest(p, rot, x, z, occ = occOf(p)) { for (let y = -3; y <= 12; y++) { const off = [x, y, z]; if (fits(cellsOf(p, rot, off), occ)) return off; } return null; }
+let bSel = null, bHover = null, bMoves = 0, bDone = false, bQueue = 0, bT = 0;
+let sbSel, sbFill, sbMoves, bMsgEl;
+const bMsg = (t) => { bMsgEl.innerHTML = "<b>" + t + "</b>"; };
+function pose(p, rot, off, count = true) {
+  const ch = !p.rot.equals(rot) || key(p.off) !== key(off);
+  p.rot = rot.clone(); p.off = off; if (ch && count) bMoves++; bCheck();
+}
+function bCheck() {
+  let n = 0; for (const p of bParts) for (const c of cellsOf(p)) if (inBox(c)) n++;
+  sbFill(`${n} / 27칸`); sbMoves(`${bMoves}번`); sbSel(bSel ? `${PIECES[bSel.pi].n} 조각` : "없음");
+  if (n === 27 && !bDone) { bDone = true; bQueue = 0; bMsg(`완성! ${bMoves}번 움직여 3 × 3 × 3 정육면체를 만들었습니다 🎉`); bParts.forEach((p) => (p.shake = 0.6)); }
+  if (n < 27) bDone = false;
+}
+function bReset() {
+  bSel = null; bMoves = 0; bDone = false; bQueue = 0;
+  for (const p of bParts) p.off = [100 + p.pi * 10, 0, 100];
+  bParts.forEach((p, k) => { const [x, z] = HOME[k], rot = QR[(k * 5) % 24].clone(); p.rot = rot; p.off = lowest(p, rot, x + 1, z + 1) || p.off; });
+  bCheck(); bMsg("조각을 끌어 가운데 금색 칸으로 옮겨 보세요");
+}
+function pick(p) { bSel = p; bCheck(); }
+function reject(p, t) { p.shake = 0.35; bMsg(t); }
+// 카메라 쪽에서 본 앞·오른쪽 방향을 x 또는 z 축으로 맞춘다
+function camAxes() {
+  const f = new THREE.Vector3(); camera.getWorldDirection(f); f.y = 0;
+  const fw = Math.abs(f.x) > Math.abs(f.z) ? new THREE.Vector3(Math.sign(f.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(f.z));
+  return { fw, rt: new THREE.Vector3().crossVectors(fw, new THREE.Vector3(0, 1, 0)) };
+}
+function bRotate(axis, p = bSel) {
+  if (!p) { bMsg("먼저 조각을 눌러 고르세요"); return; }
+  const rot = new THREE.Quaternion().setFromAxisAngle(axis, Math.PI / 2).multiply(p.rot).normalize(), occ = occOf(p);
+  for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const off = lowest(p, rot, p.off[0] + dx, p.off[2] + dz, occ); if (off) { pose(p, rot, off); return; } }
+  reject(p, "여기서는 돌릴 자리가 없습니다 — 빈 곳으로 옮긴 뒤 돌려 보세요");
+}
+function bShift(dx, dy, dz, p = bSel) {
+  if (!p) { bMsg("먼저 조각을 눌러 고르세요"); return; }
+  const occ = occOf(p);
+  if (dy) { const off = [p.off[0], p.off[1] + dy, p.off[2]]; if (fits(cellsOf(p, p.rot, off), occ)) pose(p, p.rot, off); else reject(p, dy > 0 ? "더 올릴 수 없습니다" : "아래가 막혀 있습니다"); return; }
+  const off = lowest(p, p.rot, p.off[0] + dx, p.off[2] + dz, occ); if (off) pose(p, p.rot, off); else reject(p, "그쪽은 막혀 있습니다");
+}
+const axY = new THREE.Vector3(0, 1, 0);
+// 지금 정육면체 안에 다 들어간 조각은 그대로 두고 나머지로 풀이를 찾아 한 조각을 끼워 준다
+function bHint() {
+  let mask = 0, used = 0;
+  for (const p of bParts) { const cs = cellsOf(p); if (cs.every(inBox)) { used |= 1 << p.pi; for (const c of cs) mask |= 1 << (c[0] + 3 * c[1] + 9 * c[2]); } }
+  if (mask === (1 << 27) - 1) { bMsg("이미 완성했습니다"); return false; }
+  const sol = solveSoma(mask, used);
+  if (!sol) { bQueue = 0; bMsg("지금 끼운 조각들로는 완성할 수 없습니다. 조각 하나를 빼서 다시 해 보세요"); return false; }
+  const low = ~mask & (mask + 1), pi = [0, 1, 2, 3, 4, 5, 6].find((i) => !(used & (1 << i)) && sol[i].mask & low), p = bParts[pi], tg = sol[pi].cells;
+  const tkey = new Set(tg.map(key)), tmin = [0, 1, 2].map((k) => Math.min(...tg.map((c) => c[k])));
+  for (const q of QR) { const rc = cellsOf(p, q, [0, 0, 0]), rmin = [0, 1, 2].map((k) => Math.min(...rc.map((c) => c[k]))), off = tmin.map((v, k) => v - rmin[k]);
+    if (!cellsOf(p, q, off).every((c) => tkey.has(key(c)))) continue;
+    bParts.forEach((o, k) => { if (o !== p && cellsOf(o).some((c) => tkey.has(key(c)))) { const [x, z] = HOME[k]; o.off = [100, 50, 100]; o.off = lowest(o, o.rot, x + 1, z + 1) || o.off; } });
+    pose(p, q, off); pick(p); if (!bDone) bMsg(`${PIECES[pi].n} 조각을 끼웠습니다`); return true; }
+  return false;
+}
+onFrame((dt) => {
+  if (mode !== "build") return;
+  if (bQueue) { bT += dt; if (bT > 0.75) { bT = 0; if (!bHint()) bQueue = 0; } }
+  const k = 1 - Math.exp(-dt * 12);
+  for (const p of bParts) {
+    const tgt = G2W(p.off); if (p === bSel && bDrag) tgt.y += 0.18;
+    if (p.shake > 0) { p.shake = Math.max(0, p.shake - dt); if (!bDone) tgt.x += Math.sin(p.shake * 60) * 0.06 * p.shake / 0.35; else tgt.y += Math.sin(p.shake * 9) * 0.25 * p.shake; }
+    p.g.position.lerp(tgt, k); p.g.quaternion.slerp(p.rot, k);
+    p.mat.emissive.setHex(PIECES[p.pi].c).multiplyScalar(p === bSel ? 0.32 : p === bHover ? 0.14 : bDone ? 0.12 : 0);
+    let top = -9; for (const c of cellsOf(p)) top = Math.max(top, c[1]); p.lb.position.set(p.g.position.x, top + 1.45, p.g.position.z); p.lb.visible = !bDone;
+  }
+});
+// 끌기: 누른 높이의 수평면 위에서 움직이고, 놓을 자리는 그 칸에서 가장 낮은 곳
+let bDrag = null;
+const plane = new THREE.Plane(), hitP = new THREE.Vector3();
+const setRay = (e) => { const r = canvas.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); };
+const hitPart = (e) => { setRay(e); const h = ray.intersectObjects(bMeshes)[0]; return h ? { p: h.object.userData.part, pt: h.point } : null; };
+canvas.addEventListener("pointerdown", (e) => {
+  if (mode !== "build" || e.button !== 0) return;
+  const h = hitPart(e); if (!h) return;
+  controls.enabled = false; canvas.setPointerCapture(e.pointerId); pick(h.p);
+  plane.set(new THREE.Vector3(0, 1, 0), -h.pt.y); const w = G2W(h.p.off);
+  bDrag = { p: h.p, dx: h.pt.x - w.x, dz: h.pt.z - w.z, id: e.pointerId }; canvas.style.cursor = "grabbing";
+}, { capture: true });
+canvas.addEventListener("pointermove", (e) => {
+  if (mode !== "build") return;
+  if (!bDrag) { const h = hitPart(e); bHover = h ? h.p : null; canvas.style.cursor = h ? "grab" : ""; return; }
+  setRay(e); if (!ray.ray.intersectPlane(plane, hitP)) return;
+  const p = bDrag.p, x = Math.round(hitP.x - bDrag.dx + 1), z = Math.round(hitP.z - bDrag.dz + 1);
+  if (x === p.off[0] && z === p.off[2]) return;
+  const off = lowest(p, p.rot, x, z); if (off) pose(p, p.rot, off);
+});
+const endDrag = () => { if (!bDrag) return; bDrag = null; controls.enabled = true; canvas.style.cursor = "grab"; };
+canvas.addEventListener("pointerup", (e) => { if (mode === "build" && !bDrag && dn && Math.hypot(e.clientX - dn[0], e.clientY - dn[1]) < 7 && !hitPart(e)) { bSel = null; bCheck(); } endDrag(); });
+canvas.addEventListener("pointercancel", endDrag);
+canvas.addEventListener("wheel", (e) => { if (mode === "build" && bDrag) { e.preventDefault(); e.stopImmediatePropagation(); bRotate(axY); } }, { capture: true, passive: false });
+canvas.addEventListener("dblclick", (e) => { if (mode !== "build") return; const h = hitPart(e); if (h) bRotate(axY, h.p); });
+addEventListener("keydown", (e) => {
+  if (mode !== "build" || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+  const { fw, rt } = camAxes(), K = e.key.toLowerCase(); let ok = true;
+  if (K === "r") bRotate(axY); else if (K === "f") bRotate(rt); else if (K === "g") bRotate(fw);
+  else if (K === "arrowup" && !e.shiftKey) bShift(fw.x, 0, fw.z); else if (K === "arrowdown" && !e.shiftKey) bShift(-fw.x, 0, -fw.z);
+  else if (K === "arrowright") bShift(rt.x, 0, rt.z); else if (K === "arrowleft") bShift(-rt.x, 0, -rt.z);
+  else if (K === "pageup" || (e.shiftKey && K === "arrowup")) bShift(0, 1, 0); else if (K === "pagedown" || (e.shiftKey && K === "arrowdown")) bShift(0, -1, 0);
+  else if (K === "escape") { bSel = null; bCheck(); } else ok = false;
+  if (ok) e.preventDefault();
+});
+
 // ───────── 조절판 ─────────
 ui.head("퍼즐 고르기");
-ui.select("퍼즐", [["hanoi", "하노이 탑"], ["soma", "소마 큐브"]], mode, setMode);
+const selMode = ui.select("퍼즐", [["hanoi", "하노이 탑"], ["build", "소마 큐브 — 직접 조립"], ["soma", "소마 큐브 — 풀이 보기"]], mode, setMode);
 let sMoves, sMin, msgEl, sSol, sPlaced;
 const sMsg = (t) => { msgEl.innerHTML = "<b>" + t + "</b>"; };
 const secH = sec(() => {
@@ -292,14 +428,29 @@ const secS = sec(() => {
   ui.slider("벌려 보기", 0, 1, 0.01, spread, (v) => Math.round(v * 100) + "%", (v) => { spread = v; });
   ui.button("▶ 하나씩 끼우기", () => { sPlaced.set(0, true); playS = true; playT = 0.4; }, true);
   ui.button("다른 풀이", () => { newSolution(); });
+  ui.button("✋ 직접 조립해 보기", () => setMode("build"));
   sSol = ui.stat("풀이"); const a = ui.stat("조각"), b = ui.stat("작은 정육면체"), c = ui.stat("서로 다른 풀이");
   a("7개 (V · L · T · Z · A · B · P)"); b("3 + 4 × 6 = 27개"); c("240가지");
   ui.note("작은 정육면체 3~4개를 붙여 만든 조각 가운데 <b>꺾인 것만</b> 모으면 꼭 7개이고, 합치면 3 × 3 × 3 정육면체가 됩니다. A 와 B 는 서로 거울에 비친 모양이라 돌려서는 겹쳐지지 않습니다.");
 });
+const secB = sec(() => {
+  ui.head("소마 큐브 직접 조립");
+  ui.note("조각을 <b>끌면</b> 옮겨지고, 놓은 칸에서 가장 낮은 곳에 내려앉습니다. 조각을 누른 채 <b>휠</b>을 굴리거나 <b>두 번 누르면</b> 세로축으로 돕니다.");
+  ui.button("⟳ 세로축으로 돌리기 R", () => bRotate(axY), true);
+  ui.button("⤵ 앞으로 굴리기 F", () => bRotate(camAxes().rt)); ui.button("↪ 옆으로 굴리기 G", () => bRotate(camAxes().fw));
+  ui.button("▲ 한 칸 올리기", () => bShift(0, 1, 0)); ui.button("▼ 한 칸 내리기", () => bShift(0, -1, 0));
+  sbSel = ui.stat("고른 조각"); sbFill = ui.stat("채운 칸"); sbMoves = ui.stat("움직인 횟수");
+  bMsgEl = ui.note("");
+  ui.button("💡 한 조각 도와주기", () => { bQueue = 0; bHint(); }); ui.button("끝까지 보여 주기", () => { bQueue = 1; bT = 0.6; });
+  ui.button("모두 꺼내기", bReset);
+  ui.note("키보드: 방향키로 한 칸씩 옮기기 · Shift+↑↓ 올리기·내리기 · R F G 돌리기 · Esc 고르기 취소. 빈 곳을 끌면 화면이 돌아갑니다.");
+  ui.note("도와주기는 지금 정육면체 안에 다 들어간 조각을 그대로 두고 나머지로 풀이를 찾습니다. 이미 끼운 조각으로 풀이가 없으면 알려 줍니다.");
+});
 function setMode(m) {
-  mode = m; hanoi.visible = m === "hanoi"; soma.visible = m === "soma";
+  mode = m; selMode.set(m); hanoi.visible = m === "hanoi"; soma.visible = m === "soma"; build.visible = m === "build"; bDrag = null; controls.enabled = true; canvas.style.cursor = "";
+  for (const e of secB) e.style.display = m === "build" ? "" : "none";
   for (const e of secH) e.style.display = m === "hanoi" ? "" : "none"; for (const e of secS) e.style.display = m === "soma" ? "" : "none";
-  if (m === "hanoi") { camera.position.set(0, 6.2, 12); controls.target.set(0, 1.6, 0); } else { camera.position.set(6.5, 7.5, 10.5); controls.target.set(0, 1.8, 0); }
+  if (m === "hanoi") { camera.position.set(0, 6.2, 12); controls.target.set(0, 1.6, 0); } else if (m === "build") { camera.position.set(7, 11, 14); controls.target.set(0, 0.8, 0); } else { camera.position.set(6.5, 7.5, 10.5); controls.target.set(0, 1.8, 0); }
   if (camera.aspect < 0.8) camera.position.sub(controls.target).multiplyScalar(m === "hanoi" ? 1.45 : 1.1).add(controls.target);
   refit(true); viewShift();
 }
@@ -310,8 +461,9 @@ canvas.addEventListener("pointerup", (e) => {
   const r = canvas.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera);
   const h = ray.intersectObjects(pegHits)[0]; if (h) clickPeg(h.object.userData.peg);
 });
-window.__lab = { clickPeg, solveH };
-resetH(); newSolution(); setMode("hanoi");
+const scrOf = (v) => { v.project(camera); const r = canvas.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; };
+window.__lab = { scr: (i) => scrOf(bParts[i].g.children[0].getWorldPosition(new THREE.Vector3())), scrW: (x, y, z) => scrOf(new THREE.Vector3(x, y, z)), clickPeg, solveH, setMode, bParts, bHint, bRotate, bShift, bReset, cellsOf, get bDone() { return bDone; } };
+resetH(); newSolution(); bReset(); setMode("hanoi");
 
 refit();
 loop();
