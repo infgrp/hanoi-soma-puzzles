@@ -9,8 +9,12 @@ const PCS = [
   ["W", 0xb8e07f, [[0, 0], [0, 1], [1, 1], [1, 2], [2, 2]]], ["X", 0xffb35c, [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]]],
   ["Y", 0x9fb0ff, [[1, 0], [0, 1], [1, 1], [1, 2], [1, 3]]], ["Z", 0xe8ecff, [[0, 0], [1, 0], [1, 1], [1, 2], [2, 2]]],
 ];
-const BOARDS = [["6 × 10", 10, 6, []], ["5 × 12", 12, 5, []], ["4 × 15", 15, 4, []], ["3 × 20", 20, 3, []], ["8 × 8 (가운데 2 × 2 구멍)", 8, 8, [[3, 3], [4, 3], [3, 4], [4, 4]]]];
-const SOLS = { 0: 2339, 1: 1010, 2: 368, 3: 2, 4: 65 };
+const BOARDS = [["6 × 10", 10, 6, []], ["5 × 12", 12, 5, []], ["4 × 15", 15, 4, []], ["3 × 20", 20, 3, []], ["8 × 8 (가운데 2 × 2 구멍)", 8, 8, [[3, 3], [4, 3], [3, 4], [4, 4]]],
+  ["8 × 8 (네 귀퉁이 구멍)", 8, 8, [[0, 0], [7, 0], [0, 7], [7, 7]]], ["8 × 8 (변마다 한 칸 구멍)", 8, 8, [[3, 0], [4, 7], [0, 4], [7, 3]]],
+  ["8 × 8 (대각선 네 구멍)", 8, 8, [[2, 2], [5, 2], [2, 5], [5, 5]]], ["7 × 9 (가운데 세 칸 구멍)", 9, 7, [[4, 2], [4, 3], [4, 4]]],
+  ["5 × 6 판 두 개", 11, 6, [0, 1, 2, 3, 4, 5].map((y) => [5, y])]];
+// 서로 다른 풀이 수 (판을 돌리거나 뒤집어 같은 것은 하나로). 5번부터는 모든 풀이를 컴퓨터로 세어 판의 대칭 수로 나눈 값
+const SOLS = { 0: 2339, 1: 1010, 2: 368, 3: 2, 4: 65, 5: 2170, 6: 64, 7: 21, 8: 360, 9: 16 };
 let G, bi = 0, BW, BH, holes, onBoard, parts = [], meshes = [], sel = null, hov = null, drag = null, moves = 0, done = false, boardObj = null, queue = 0, qT = 0;
 let sSel, sFill, sMoves, msg, sSols, sPlan;
 const key = (x, y) => x + "," + y;
@@ -38,6 +42,10 @@ function setBoard(i) {
   const fr = new THREE.Mesh(new THREE.BoxGeometry(BW + 0.4, 0.16, BH + 0.4), std(0x3a2c1c, { roughness: 0.7 })); fr.position.y = -0.06; fr.receiveShadow = true; boardObj.add(fr);
   const cellG = new THREE.PlaneGeometry(0.92, 0.92), cellM = new THREE.MeshStandardMaterial({ color: 0x1d1a14, roughness: 0.9 });
   for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) if (onBoard([x, y])) { const m = new THREE.Mesh(cellG, cellM); m.rotation.x = -Math.PI / 2; m.position.copy(W(x, y)).setY(0.025); m.receiveShadow = true; boardObj.add(m); }
+  // 구멍 칸: 검게 파고 테두리를 둘러 눈에 띄게
+  const holeM = new THREE.MeshBasicMaterial({ color: 0x000000 }), ringM = new THREE.LineBasicMaterial({ color: 0x9a7a3c });
+  const ringG = new THREE.BufferGeometry().setFromPoints([[-0.44, -0.44], [0.44, -0.44], [0.44, 0.44], [-0.44, 0.44], [-0.44, -0.44]].map(([a, b]) => new THREE.Vector3(a, 0, b)));
+  for (const k of holes) { const [x, y] = k.split(",").map(Number); const m = new THREE.Mesh(cellG, holeM); m.rotation.x = -Math.PI / 2; m.position.copy(W(x, y)).setY(0.03); boardObj.add(m); const r = new THREE.Line(ringG, ringM); r.position.copy(W(x, y)).setY(0.035); boardObj.add(r); }
   G.add(boardObj);
   for (const p of parts) { p.x = 1000 + p.i * 10; p.y = 1000; }
   parts.forEach((p, k) => { p.r = 0; p.f = false; home(p, k); });
